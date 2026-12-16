@@ -1,0 +1,6 @@
+{
+  "name": "Glassbound",
+  "description": "Glassbound — кооперативный 2D-детектив в духе Unsolved Case о расследовании в мистическом особняке Блэквуд-Холл 1924 года для Инспектора и Медиума.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

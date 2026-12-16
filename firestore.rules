@@ -1,0 +1,222 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isValidRoom(data) {
+      return data.keys().hasAll([
+               'roomCode', 'hostUid', 'status', 'currentLevel',
+               'inspectorUid', 'mediumUid', 'inspectorName', 'mediumName', 'memberUids',
+               'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
+               'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+               'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
+               'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+               'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
+               'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
+               'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',
+               'deductionSolved', 'studyDoorOpened',
+               'glyphNote1', 'glyphNote2', 'glyphNote3', 'glyphNote4',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'roomCode', 'hostUid', 'status', 'currentLevel',
+               'inspectorUid', 'mediumUid', 'inspectorName', 'mediumName', 'memberUids',
+               'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
+               'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+               'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
+               'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+               'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
+               'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
+               'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',
+               'deductionSolved', 'studyDoorOpened',
+               'glyphNote1', 'glyphNote2', 'glyphNote3', 'glyphNote4',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidRoomCode(data.roomCode) &&
+             data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+             data.status in ['WAITING', 'ACTIVE', 'COMPLETED'] &&
+             data.currentLevel is int && data.currentLevel >= 1 && data.currentLevel <= 5 &&
+             data.inspectorUid is string && data.inspectorUid.size() <= 128 &&
+             data.mediumUid is string && data.mediumUid.size() <= 128 &&
+             data.inspectorName is string && data.inspectorName.size() <= 60 &&
+             data.mediumName is string && data.mediumName.size() <= 60 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 2 &&
+             data.memberUids[0] is string &&
+             data.pencilPickedUp is bool &&
+             data.guestbookRubbed is bool &&
+             data.ghostAudioPlayed is bool &&
+             data.phoneSolved is bool &&
+             data.newspaperPickedUp is bool &&
+             data.inspectorAtMirror is bool &&
+             data.mediumAtMirror is bool &&
+             data.newspaperHeldToMirror is bool &&
+             data.mirrorSynced is bool &&
+             data.trunkUnlocked is bool &&
+             data.brassKeyPickedUp is bool &&
+             data.handkerchiefPickedUp is bool &&
+             data.frontDoorInspected is bool &&
+             data.clockUnlocked is bool &&
+             data.doorGhostTriggered is bool &&
+             data.fireplaceGlyphsRevealed is bool &&
+             data.clockWeightLeft is int && data.clockWeightLeft >= 1 && data.clockWeightLeft <= 5 &&
+             data.clockWeightCenter is int && data.clockWeightCenter >= 1 && data.clockWeightCenter <= 5 &&
+             data.clockWeightRight is int && data.clockWeightRight >= 1 && data.clockWeightRight <= 5 &&
+             data.paintingShifted is bool &&
+             data.studyKeyPickedUp is bool &&
+             data.deductionOpen is bool &&
+             data.inspectorSuspectPick is string && data.inspectorSuspectPick.size() <= 40 &&
+             data.mediumSuspectPick is string && data.mediumSuspectPick.size() <= 40 &&
+             data.inspectorItemPick is string && data.inspectorItemPick.size() <= 40 &&
+             data.mediumItemPick is string && data.mediumItemPick.size() <= 40 &&
+             data.inspectorConfirmed is bool &&
+             data.mediumConfirmed is bool &&
+             data.deductionSolved is bool &&
+             data.studyDoorOpened is bool &&
+             data.glyphNote1 is string && data.glyphNote1.size() <= 60 &&
+             data.glyphNote2 is string && data.glyphNote2.size() <= 60 &&
+             data.glyphNote3 is string && data.glyphNote3.size() <= 60 &&
+             data.glyphNote4 is string && data.glyphNote4.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidWhisper(data) {
+      return data.keys().hasAll([
+               'senderUid', 'senderRole', 'senderName', 'text', 'symbolTag', 'memberUids', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'senderUid', 'senderRole', 'senderName', 'text', 'symbolTag', 'memberUids', 'createdAt'
+             ]) &&
+             data.senderUid is string && data.senderUid.size() >= 1 && data.senderUid.size() <= 128 &&
+             data.senderRole in ['INSPECTOR', 'MEDIUM'] &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.text is string && data.text.size() <= 240 &&
+             data.symbolTag is string && data.symbolTag.size() <= 40 &&
+             (data.text.size() > 0 || data.symbolTag.size() > 0) &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 2 &&
+             data.memberUids[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /rooms/{roomCode} {
+      // Allow single-document lookup by exact room code for room members OR a joining partner on WAITING room
+      allow get: if isSignedIn() && isValidRoomCode(roomCode) && (
+        request.auth.uid in existing().memberUids ||
+        (existing().status == 'WAITING' && existing().memberUids.size() < 2)
+      );
+
+      // List strictly restricted to rooms the user belongs to (client must filter array-contains memberUids)
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidRoom(incoming()) &&
+                       incoming().roomCode == roomCode &&
+                       incoming().hostUid == request.auth.uid &&
+                       incoming().status == 'WAITING' &&
+                       incoming().memberUids.size() == 1 &&
+                       request.auth.uid in incoming().memberUids &&
+                       (
+                         (incoming().inspectorUid == request.auth.uid && incoming().mediumUid == '') ||
+                         (incoming().mediumUid == request.auth.uid && incoming().inspectorUid == '')
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       isValidRoom(incoming()) &&
+                       existing().status != 'COMPLETED' &&
+                       incoming().roomCode == existing().roomCode &&
+                       incoming().hostUid == existing().hostUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Second player joins a WAITING room into the unoccupied role
+                         (
+                           !(request.auth.uid in existing().memberUids) &&
+                           existing().status == 'WAITING' &&
+                           existing().memberUids.size() == 1 &&
+                           incoming().memberUids.size() == 2 &&
+                           existing().hostUid in incoming().memberUids &&
+                           request.auth.uid in incoming().memberUids &&
+                           incoming().status == 'ACTIVE' &&
+                           (
+                             (existing().inspectorUid == '' && incoming().inspectorUid == request.auth.uid && incoming().mediumUid == existing().mediumUid) ||
+                             (existing().mediumUid == '' && incoming().mediumUid == request.auth.uid && incoming().inspectorUid == existing().inspectorUid)
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'inspectorUid', 'inspectorName', 'mediumUid', 'mediumName', 'memberUids', 'status', 'updatedAt'
+                           ])
+                         ) ||
+                         // Action 2: Room member updates game / puzzle / sync / deduction state
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().memberUids == existing().memberUids &&
+                           incoming().inspectorUid == existing().inspectorUid &&
+                           incoming().mediumUid == existing().mediumUid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'status', 'currentLevel',
+                             'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
+                             'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+                             'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
+                             'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+                             'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
+                             'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
+                             'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',
+                             'deductionSolved', 'studyDoorOpened',
+                             'glyphNote1', 'glyphNote2', 'glyphNote3', 'glyphNote4',
+                             'updatedAt'
+                           ])
+                         )
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidRoomCode(roomCode) &&
+                       existing().hostUid == request.auth.uid;
+
+      match /whispers/{whisperId} {
+        allow get: if isSignedIn() &&
+                      isValidRoomCode(roomCode) &&
+                      isValidId(whisperId) &&
+                      request.auth.uid in existing().memberUids;
+
+        allow list: if isSignedIn() &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidRoomCode(roomCode) &&
+                         isValidId(whisperId) &&
+                         isValidWhisper(incoming()) &&
+                         incoming().senderUid == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         exists(/databases/$(database)/documents/rooms/$(roomCode)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/rooms/$(roomCode)).data.memberUids;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

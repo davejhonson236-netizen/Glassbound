@@ -1,0 +1,95 @@
+{
+  "entities": {
+    "GameRoom": {
+      "title": "GameRoom",
+      "description": "Synchronized 2-player detective co-op session for Level 1 Foyer in Blackwood Hall.",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "description": "6-character uppercase alphanumeric invite code." },
+        "hostUid": { "type": "string", "description": "Firebase Auth UID of the player who created the room." },
+        "status": { "type": "string", "enum": ["WAITING", "ACTIVE", "COMPLETED"] },
+        "currentLevel": { "type": "integer", "description": "Current chapter number (1 = Foyer)." },
+        "inspectorUid": { "type": "string", "description": "UID assigned to Inspector Graham (empty if unassigned)." },
+        "mediumUid": { "type": "string", "description": "UID assigned to Medium Elias (empty if unassigned)." },
+        "inspectorName": { "type": "string", "description": "Display name of the Inspector player." },
+        "mediumName": { "type": "string", "description": "Display name of the Medium player." },
+        "memberUids": { "type": "array", "description": "Bounded 1-2 member UID list for access control." },
+        "pencilPickedUp": { "type": "boolean" },
+        "guestbookRubbed": { "type": "boolean" },
+        "ghostAudioPlayed": { "type": "boolean" },
+        "phoneSolved": { "type": "boolean" },
+        "newspaperPickedUp": { "type": "boolean" },
+        "inspectorAtMirror": { "type": "boolean" },
+        "mediumAtMirror": { "type": "boolean" },
+        "newspaperHeldToMirror": { "type": "boolean" },
+        "mirrorSynced": { "type": "boolean" },
+        "trunkUnlocked": { "type": "boolean" },
+        "brassKeyPickedUp": { "type": "boolean" },
+        "handkerchiefPickedUp": { "type": "boolean" },
+        "frontDoorInspected": { "type": "boolean" },
+        "clockUnlocked": { "type": "boolean" },
+        "doorGhostTriggered": { "type": "boolean" },
+        "fireplaceGlyphsRevealed": { "type": "boolean" },
+        "clockWeightLeft": { "type": "integer" },
+        "clockWeightCenter": { "type": "integer" },
+        "clockWeightRight": { "type": "integer" },
+        "paintingShifted": { "type": "boolean" },
+        "studyKeyPickedUp": { "type": "boolean" },
+        "deductionOpen": { "type": "boolean" },
+        "inspectorSuspectPick": { "type": "string" },
+        "mediumSuspectPick": { "type": "string" },
+        "inspectorItemPick": { "type": "string" },
+        "mediumItemPick": { "type": "string" },
+        "inspectorConfirmed": { "type": "boolean" },
+        "mediumConfirmed": { "type": "boolean" },
+        "deductionSolved": { "type": "boolean" },
+        "studyDoorOpened": { "type": "boolean" },
+        "glyphNote1": { "type": "string" },
+        "glyphNote2": { "type": "string" },
+        "glyphNote3": { "type": "string" },
+        "glyphNote4": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "roomCode", "hostUid", "status", "currentLevel",
+        "inspectorUid", "mediumUid", "inspectorName", "mediumName", "memberUids",
+        "pencilPickedUp", "guestbookRubbed", "ghostAudioPlayed", "phoneSolved",
+        "newspaperPickedUp", "inspectorAtMirror", "mediumAtMirror", "newspaperHeldToMirror",
+        "mirrorSynced", "trunkUnlocked", "brassKeyPickedUp", "handkerchiefPickedUp",
+        "frontDoorInspected", "clockUnlocked", "doorGhostTriggered", "fireplaceGlyphsRevealed",
+        "clockWeightLeft", "clockWeightCenter", "clockWeightRight", "paintingShifted",
+        "studyKeyPickedUp", "deductionOpen", "inspectorSuspectPick", "mediumSuspectPick",
+        "inspectorItemPick", "mediumItemPick", "inspectorConfirmed", "mediumConfirmed",
+        "deductionSolved", "studyDoorOpened",
+        "glyphNote1", "glyphNote2", "glyphNote3", "glyphNote4",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "WhisperMessage": {
+      "title": "WhisperMessage",
+      "description": "Mirror Whisper message or occult symbol ping sent between Inspector and Medium.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "senderRole": { "type": "string", "enum": ["INSPECTOR", "MEDIUM"] },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "symbolTag": { "type": "string" },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs copied from parent GameRoom." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["senderUid", "senderRole", "senderName", "text", "symbolTag", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/GameRoom" },
+      "description": "Active co-op detective rooms keyed by 6-character uppercase room code."
+    },
+    "/rooms/{roomCode}/whispers/{whisperId}": {
+      "schema": { "$ref": "#/entities/WhisperMessage" },
+      "description": "Real-time Mirror Whisper text and symbol ping messages scoped to room members."
+    }
+  }
+}
