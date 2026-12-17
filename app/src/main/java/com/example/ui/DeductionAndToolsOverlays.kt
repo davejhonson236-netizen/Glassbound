@@ -89,7 +89,7 @@ fun GlyphNotebookOverlay(
 ) {
     val notes = listOf(room.glyphNote1, room.glyphNote2, room.glyphNote3, room.glyphNote4)
     val symbols = listOf(TrunkSymbol.RAVEN, TrunkSymbol.MOON, TrunkSymbol.HOURGLASS, TrunkSymbol.KEY)
-    val quickTags = listOf("I • Ворон", "II • Луна", "III • Пес. часы", "IV • Ключ", "Гири: 2-4-1")
+    val quickTags = listOf("Ворон", "Луна", "Пес. часы", "Ключ", "I", "II", "III", "IV")
 
     Box(
         modifier = Modifier
@@ -442,24 +442,13 @@ fun DeductionBoardOverlay(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(
-                                text = "ДОСКА ДЕДУКЦИИ • СТРАНИЦА ДНЕВНИКА (ГЛАВА I)",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = ComicInk
-                            )
-                            Text(
-                                text = if (isSolo) {
-                                    "Сопоставьте улики из Фойе и выберите верные ответы на оба вопроса"
-                                } else {
-                                    "Оба игрока видят доску одновременно — согласуйте ответы и подтвердите вывод!"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = RealCrimsonAccent
-                            )
-                        }
+                        Text(
+                            text = "ДОСКА ДЕДУКЦИИ",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ComicInk
+                        )
                         IconButton(onClick = onClose, modifier = Modifier.testTag("deduction_close_button")) {
-                            Icon(Icons.Default.Close, contentDescription = "Закрыть доску дедукции", tint = ComicInk)
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = ComicInk)
                         }
                     }
 
@@ -503,13 +492,9 @@ fun DeductionBoardOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = feedback ?: if (!room.isReadyForDeduction()) {
-                                "Соберите улики из сундука и найдите Ключ от Кабинета в тайнике, прежде чем выносить вердикт."
-                            } else {
-                                "Ключ от Кабинета найден! Сопоставьте все улики и подтвердите выводы."
-                            },
+                            text = feedback ?: "",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (feedback != null) RealCrimsonAccent else RealTextOnPaper,
+                            color = RealCrimsonAccent,
                             modifier = Modifier.weight(1f).padding(end = 12.dp)
                         )
 

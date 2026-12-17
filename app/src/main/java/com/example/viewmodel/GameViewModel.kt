@@ -44,6 +44,8 @@ data class GameUiState(
     val activePopup: HotspotId? = null,
     val selectedItem: InventoryItem? = null,
     val inspectedItem: InventoryItem? = null,
+    val pendingPickupItem: InventoryItem? = null,
+    val pocketOpen: Boolean = false,
     val trunkReels: List<TrunkSymbol> = listOf(
         TrunkSymbol.MOON,
         TrunkSymbol.MOON,
@@ -52,6 +54,10 @@ data class GameUiState(
     ),
     val whisperPanelOpen: Boolean = false,
     val glyphNotebookOpen: Boolean = false,
+    val pauseMenuOpen: Boolean = false,
+    val hintModalOpen: Boolean = false,
+    val pendingRewardedAdHintKey: String? = null,
+    val unlockedHintKeys: Set<String> = emptySet(),
     val unreadWhisperCount: Int = 0,
     val echoSubtitle: String? = null,
     val echoPlaying: Boolean = false,
@@ -285,20 +291,14 @@ class GameViewModel(
 
     private fun handleCrossPlayerEvents(prev: GameRoom, next: GameRoom) {
         val role = _uiState.value.activeRole
-        if (!prev.clockUnlocked && next.clockUnlocked && role == PlayerRole.MEDIUM) {
-            showBanner("В Мире Эха у входной двери появился призрак и указывает на камин!")
-        }
         if (!prev.newspaperHeldToMirror && next.newspaperHeldToMirror && role == PlayerRole.MEDIUM) {
             viewModelScope.launch { EchoSoundEngine.playMirrorResonance() }
-            showBanner("Газета отразилась в трещине! Порядок алых символов на зеркале прояснился.")
         }
         if (!prev.paintingShifted && next.paintingShifted) {
             viewModelScope.launch { EchoSoundEngine.playUnlockLatch() }
-            showBanner("Щёлкнул скрытый механизм — картина над камином сдвинулась!")
         }
         if (!prev.deductionOpen && next.deductionOpen) {
-            _uiState.update { it.copy(activePopup = null) }
-            showBanner("Открыта совместная Доска дедукции!")
+            _uiState.update { it.copy(activePopup = null, pauseMenuOpen = false) }
         }
     }
 
@@ -316,10 +316,13 @@ class GameViewModel(
                 activePopup = null,
                 selectedItem = null,
                 inspectedItem = null,
-                glyphNotebookOpen = false
+                pendingPickupItem = null,
+                pocketOpen = false,
+                glyphNotebookOpen = false,
+                pauseMenuOpen = false,
+                hintModalOpen = false
             )
         }
-        showBanner("Переключение мира: ${nextRole.displayName}")
     }
 
     fun selectInventoryItem(item: InventoryItem) {
@@ -330,14 +333,76 @@ class GameViewModel(
     }
 
     fun inspectInventoryItem(item: InventoryItem?) {
-        _uiState.update { it.copy(inspectedItem = item) }
+        _uiState.update { it.copy(inspectedItem = item, pocketOpen = false) }
+    }
+
+    fun togglePocket() {
+        _uiState.update {
+            it.copy(
+                pocketOpen = !it.pocketOpen,
+                pauseMenuOpen = false,
+                hintModalOpen = false
+            )
+        }
+    }
+
+    fun closePocket() {
+        _uiState.update { it.copy(pocketOpen = false) }
+    }
+
+    fun requestItemPickup(item: InventoryItem) {
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
+        _uiState.update {
+            it.copy(
+                pendingPickupItem = item,
+                pocketOpen = false,
+                pauseMenuOpen = false
+            )
+        }
+    }
+
+    fun dismissPendingPickup() {
+        _uiState.update { it.copy(pendingPickupItem = null) }
+    }
+
+    fun confirmPendingPickup() {
+        val item = _uiState.value.pendingPickupItem ?: return
+        _uiState.update {
+            it.copy(
+                pendingPickupItem = null,
+                activePopup = if (item == InventoryItem.NEWSPAPER && it.activePopup == HotspotId.NEWSPAPER) {
+                    null
+                } else {
+                    it.activePopup
+                }
+            )
+        }
+        when (item) {
+            InventoryItem.PENCIL -> pickupPencil()
+            InventoryItem.NEWSPAPER -> pickupNewspaper()
+            InventoryItem.BRASS_KEY -> pickupBrassKey()
+            InventoryItem.HANDKERCHIEF -> pickupHandkerchief()
+            InventoryItem.STUDY_KEY -> pickupStudyKey()
+        }
+    }
+
+    fun pickupPencil() {
+        val room = _uiState.value.room ?: return
+        if (room.pencilPickedUp) return
+        updateRoom(mapOf("pencilPickedUp" to true))
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
     }
 
     fun cycleTrunkReel(index: Int) {
+        stepTrunkReel(index, 1)
+    }
+
+    fun stepTrunkReel(index: Int, delta: Int) {
         if (index !in 0..3) return
         _uiState.update { state ->
             val updated = state.trunkReels.toMutableList()
-            val nextOrd = (updated[index].ordinal + 1) % TrunkSymbol.entries.size
+            val count = TrunkSymbol.entries.size
+            val nextOrd = ((updated[index].ordinal + delta) % count + count) % count
             updated[index] = TrunkSymbol.entries[nextOrd]
             state.copy(trunkReels = updated)
         }
@@ -347,15 +412,9 @@ class GameViewModel(
         val room = _uiState.value.room ?: return
         val role = _uiState.value.activeRole
 
-        // Direct pickup for Pencil on table
+        // Direct pickup for Pencil on table (unit tests may invoke directly; UI routes through requestItemPickup)
         if (hotspotId == HotspotId.PENCIL && role == PlayerRole.INSPECTOR) {
-            if (!room.pencilPickedUp) {
-                updateRoom(mapOf("pencilPickedUp" to true))
-                _uiState.update { it.copy(selectedItem = InventoryItem.PENCIL) }
-                showBanner("Подобран предмет: Графитовый карандаш")
-            } else {
-                showBanner("Карандаш уже у вас в инвентаре.")
-            }
+            pickupPencil()
             return
         }
 
@@ -364,11 +423,57 @@ class GameViewModel(
             updateRoom(mapOf("frontDoorInspected" to true))
         }
 
-        _uiState.update { it.copy(activePopup = hotspotId) }
+        _uiState.update { it.copy(activePopup = hotspotId, pauseMenuOpen = false, pocketOpen = false) }
     }
 
     fun closePopup() {
         _uiState.update { it.copy(activePopup = null) }
+    }
+
+    fun togglePauseMenu() {
+        _uiState.update { it.copy(pauseMenuOpen = !it.pauseMenuOpen, pocketOpen = false) }
+    }
+
+    fun closePauseMenu() {
+        _uiState.update { it.copy(pauseMenuOpen = false) }
+    }
+
+    fun openHintModal() {
+        _uiState.update { it.copy(hintModalOpen = true, pauseMenuOpen = false, pocketOpen = false) }
+    }
+
+    fun closeHintModal() {
+        _uiState.update { it.copy(hintModalOpen = false) }
+    }
+
+    fun startRewardedAdForHint(hintKey: String) {
+        _uiState.update {
+            it.copy(
+                pendingRewardedAdHintKey = hintKey,
+                hintModalOpen = true
+            )
+        }
+    }
+
+    fun completeRewardedAdAndUnlockHint() {
+        _uiState.update { state ->
+            val key = state.pendingRewardedAdHintKey
+            if (key == null) {
+                state
+            } else {
+                state.copy(
+                    pendingRewardedAdHintKey = null,
+                    unlockedHintKeys = state.unlockedHintKeys + key,
+                    hintModalOpen = true
+                )
+            }
+        }
+    }
+
+    fun cancelRewardedAdWithoutReward() {
+        _uiState.update {
+            it.copy(pendingRewardedAdHintKey = null)
+        }
     }
 
     fun toggleWhisperPanel() {
@@ -379,13 +484,19 @@ class GameViewModel(
             }
             state.copy(
                 whisperPanelOpen = opening,
+                pauseMenuOpen = false,
                 unreadWhisperCount = if (opening) 0 else state.unreadWhisperCount
             )
         }
     }
 
     fun toggleGlyphNotebook() {
-        _uiState.update { it.copy(glyphNotebookOpen = !it.glyphNotebookOpen) }
+        _uiState.update {
+            it.copy(
+                glyphNotebookOpen = !it.glyphNotebookOpen,
+                pauseMenuOpen = false
+            )
+        }
     }
 
     // --- PUZZLE 1: Guestbook, Desk Ghost Audio-Echo, Rotary Phone ---
@@ -394,7 +505,6 @@ class GameViewModel(
         val room = _uiState.value.room ?: return
         if (room.guestbookRubbed) return
         updateRoom(mapOf("guestbookRubbed" to true))
-        showBanner("Проявился продавленный номер: 4 — 7 — 2 — 9!")
     }
 
     fun triggerDeskGhostEcho() {
@@ -427,14 +537,19 @@ class GameViewModel(
         }
     }
 
+    fun playMechanicalClick(pulses: Int = 1) {
+        viewModelScope.launch {
+            EchoSoundEngine.playDialClick(pulses.coerceIn(1, 3))
+        }
+    }
+
     fun submitPhoneDial(digits: List<Int>): Boolean {
         return if (digits == Level1Constants.PHONE_SOLUTION) {
             updateRoom(mapOf("phoneSolved" to true))
             viewModelScope.launch { EchoSoundEngine.playClockChime() }
-            showBanner("В трубке раздался гулкий бой напольных часов! (Загадка 1 решена)")
             true
         } else {
-            showBanner("В трубке только треск и помехи. Сверьтесь с отпечатками в Мире Эха!")
+            viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
             false
         }
     }
@@ -445,8 +560,7 @@ class GameViewModel(
         val room = _uiState.value.room ?: return
         if (room.newspaperPickedUp) return
         updateRoom(mapOf("newspaperPickedUp" to true))
-        _uiState.update { it.copy(selectedItem = InventoryItem.NEWSPAPER) }
-        showBanner("Газета «Вестник Блэквуда» добавлена в инвентарь.")
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
     }
 
     fun setMirrorPresence(present: Boolean) {
@@ -479,19 +593,12 @@ class GameViewModel(
             )
         )
         viewModelScope.launch { EchoSoundEngine.playMirrorResonance() }
-        showBanner("Зеркало Мнемозины в резонансе! Оба мира синхронизированы.")
     }
 
     fun holdNewspaperToMirror() {
         val room = _uiState.value.room ?: return
-        if (!room.newspaperPickedUp) {
-            showBanner("Сначала заберите газету с кожаного кресла справа.")
-            return
-        }
-        if (!room.isMirrorBothPresent() && !room.mirrorSynced) {
-            showBanner("Нужна одновременная синхронизация: Медиум должен коснуться зеркала!")
-            return
-        }
+        if (!room.newspaperPickedUp) return
+        if (!room.isMirrorBothPresent() && !room.mirrorSynced) return
         updateRoom(
             mapOf(
                 "mirrorSynced" to true,
@@ -499,40 +606,34 @@ class GameViewModel(
             )
         )
         viewModelScope.launch { EchoSoundEngine.playMirrorResonance() }
-        showBanner("Вы поднесли газету к стеклу! Медиум теперь видит истинный порядок 4 символов.")
     }
 
     fun attemptTrunkUnlock(symbols: List<TrunkSymbol>): Boolean {
         return if (symbols == Level1Constants.TRUNK_SOLUTION) {
             updateRoom(mapOf("trunkUnlocked" to true))
             viewModelScope.launch { EchoSoundEngine.playUnlockLatch() }
-            showBanner("Замок дорожного сундука щёлкнул! Внутри спрятаны улики. (Загадка 2 решена)")
             true
         } else {
-            showBanner("Замок не поддаётся. Попросите Медиума продиктовать порядок символов на зеркале.")
+            viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
             false
         }
     }
 
     fun pickupBrassKey() {
         updateRoom(mapOf("brassKeyPickedUp" to true))
-        _uiState.update { it.copy(selectedItem = InventoryItem.BRASS_KEY) }
-        showBanner("Подобран Латунный ключ — подойдёт к замку напольных часов.")
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
     }
 
     fun pickupHandkerchief() {
         updateRoom(mapOf("handkerchiefPickedUp" to true))
-        showBanner("Ключевая улика: Окровавленный платок с инициалами «Г.В.»!")
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
     }
 
     // --- PUZZLE 3: Grandfather Clock, Door Ghost, Fireplace Glyphs, Painting Safe ---
 
     fun unlockClockWithBrassKey() {
         val room = _uiState.value.room ?: return
-        if (!room.brassKeyPickedUp) {
-            showBanner("Стеклянная дверца часов заперта на латунный замок. Нужен ключ.")
-            return
-        }
+        if (!room.brassKeyPickedUp) return
         updateRoom(
             mapOf(
                 "clockUnlocked" to true,
@@ -540,18 +641,13 @@ class GameViewModel(
             )
         )
         viewModelScope.launch { EchoSoundEngine.playUnlockLatch() }
-        showBanner("Дверца часов открыта! В Мире Эха у входной двери отозвался призрак.")
     }
 
     fun interactWithDoorGhost() {
         val room = _uiState.value.room ?: return
-        if (!room.clockUnlocked) {
-            showBanner("Здесь лишь ледяная тишина. Дождитесь, пока Инспектор отопрёт часы.")
-            return
-        }
+        if (!room.clockUnlocked) return
         updateRoom(mapOf("fireplaceGlyphsRevealed" to true))
         viewModelScope.launch { EchoSoundEngine.playMirrorResonance() }
-        showBanner("Призрак обернулся и указал на камин! Над очагом вспыхнули 3 алых глифа высоты.")
     }
 
     fun adjustClockWeights(left: Int, center: Int, right: Int) {
@@ -572,7 +668,6 @@ class GameViewModel(
             viewModelScope.launch {
                 EchoSoundEngine.playClockChime()
             }
-            showBanner("Гири в равновесии! Картина над камином сдвинулась, открыв тайник. (Загадка 3 решена)")
         } else {
             viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
         }
@@ -581,8 +676,7 @@ class GameViewModel(
 
     fun pickupStudyKey() {
         updateRoom(mapOf("studyKeyPickedUp" to true))
-        _uiState.update { it.copy(selectedItem = InventoryItem.STUDY_KEY) }
-        showBanner("Получен Ключ от Кабинета! Теперь можно открыть Доску дедукции у двери.")
+        viewModelScope.launch { EchoSoundEngine.playDialClick(1) }
     }
 
     // --- GLYPH NOTEBOOK (Medium) ---
@@ -641,18 +735,17 @@ class GameViewModel(
 
         if (!room.studyKeyPickedUp) {
             _uiState.update {
-                it.copy(deductionFeedback = "Чтобы открыть дверь в Кабинет, сначала найдите Ключ от Кабинета в тайнике Фойе!")
+                it.copy(deductionFeedback = "Дверь заперта.")
             }
             return
         }
 
         if (mySuspect.isBlank() || myItem.isBlank()) {
-            _uiState.update { it.copy(deductionFeedback = "Выберите ответы на оба вопроса перед подтверждением.") }
+            _uiState.update { it.copy(deductionFeedback = "Выберите оба ответа.") }
             return
         }
 
         if (isSolo) {
-            // In Solo mode, validate directly from active player's selections and mirror to both roles
             val correct = mySuspect == Level1Constants.CORRECT_SUSPECT_ID &&
                 myItem == Level1Constants.CORRECT_ITEM_ID
             if (correct) {
@@ -672,9 +765,7 @@ class GameViewModel(
                 viewModelScope.launch { EchoSoundEngine.playUnlockLatch() }
             } else {
                 _uiState.update {
-                    it.copy(
-                        deductionFeedback = "Версия не сходится с уликами. Сопоставьте инициалы на находке из сундука со списком гостей в газете и журнале."
-                    )
+                    it.copy(deductionFeedback = "Вывод неверный.")
                 }
             }
             return
@@ -688,7 +779,7 @@ class GameViewModel(
         if (!otherConfirmed) {
             val confirmField = if (role == PlayerRole.INSPECTOR) "inspectorConfirmed" else "mediumConfirmed"
             updateRoom(mapOf(confirmField to true))
-            _uiState.update { it.copy(deductionFeedback = "Ваш вывод зафиксирован. Ожидаем подтверждения напарника...") }
+            _uiState.update { it.copy(deductionFeedback = "Ожидание напарника...") }
             return
         }
 
@@ -710,12 +801,12 @@ class GameViewModel(
         } else if (!agreed) {
             updateRoom(mapOf("inspectorConfirmed" to false, "mediumConfirmed" to false))
             _uiState.update {
-                it.copy(deductionFeedback = "Ваши выводы с напарником разошлись! Обсудите через зеркало и выберите одинаковые ответы.")
+                it.copy(deductionFeedback = "Выводы не совпадают.")
             }
         } else {
             updateRoom(mapOf("inspectorConfirmed" to false, "mediumConfirmed" to false))
             _uiState.update {
-                it.copy(deductionFeedback = "Неверный вывод. Перепроверьте инициалы на платке из сундука и эхо призрака.")
+                it.copy(deductionFeedback = "Вывод неверный.")
             }
         }
     }

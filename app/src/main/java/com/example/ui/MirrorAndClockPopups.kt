@@ -3,50 +3,58 @@ package com.example.ui
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PanTool
-import androidx.compose.material.icons.filled.Sync
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.GameRoom
 import com.example.data.InventoryItem
@@ -57,258 +65,250 @@ import com.example.ui.theme.ComicInk
 import com.example.ui.theme.EchoBackground
 import com.example.ui.theme.EchoCrimson
 import com.example.ui.theme.EchoCyan
-import com.example.ui.theme.EchoSurface
-import com.example.ui.theme.EchoTextPrimary
-import com.example.ui.theme.EchoTextSecondary
 import com.example.ui.theme.RealAmber
 import com.example.ui.theme.RealBackground
-import com.example.ui.theme.RealParchment
-import com.example.ui.theme.RealTextPrimary
 import com.example.ui.theme.RealTextSecondary
 import com.example.ui.theme.SuccessBrass
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
+/**
+ * Pure Unsolved Case tactile Mirror of Mnemosyne:
+ * Zero buttons, zero hints.
+ * - Touch directly on the mirror glass to place/remove your handprint across the crack.
+ *   (In Solo mode, touching the glass while your own hand is already on it syncs both sides.)
+ * - Once synced, Inspector manually selects Newspaper from the bottom inventory strip
+ *   and taps directly onto the glowing glass to hold the newspaper against it!
+ */
 @Composable
 fun MirrorSyncPopup(
     room: GameRoom,
     role: PlayerRole,
     isSolo: Boolean,
+    newspaperSelected: Boolean,
     onTogglePresence: (Boolean) -> Unit,
     onSoloSync: () -> Unit,
     onHoldNewspaper: () -> Unit,
+    onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
     val isEcho = role == PlayerRole.MEDIUM
     val myPresent = if (isEcho) room.mediumAtMirror else room.inspectorAtMirror
-    val partnerPresent = if (isEcho) room.inspectorAtMirror else room.mediumAtMirror
     val synced = room.isMirrorBothPresent() || room.mirrorSynced
 
+    val infiniteTransition = rememberInfiniteTransition(label = "mirror_pulse")
+    val resonancePulse by infiniteTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
+        label = "mirror_glow"
+    )
+
     ComicPopupFrame(
-        title = "Зеркало Мнемозины • Точка синхронизации",
-        subtitle = if (synced) {
-            "Резонанс установлен — два мира соприкоснулись!"
-        } else {
-            "Инспектор и Медиум должны одновременно коснуться стекла"
-        },
+        title = "Зеркало Мнемозины",
         isEcho = isEcho,
         onClose = onClose
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (isEcho) {
+                        Brush.radialGradient(listOf(Color(0xFF122833), EchoBackground))
+                    } else {
+                        Brush.radialGradient(listOf(Color(0xFF2B3640), Color(0xFF171D22)))
+                    }
+                )
+                .border(
+                    width = if (synced) 3.dp else 2.dp,
+                    color = if (synced) (if (isEcho) EchoCyan else RealAmber) else Color(0xFF5A4935),
+                    shape = RoundedCornerShape(12.dp)
+                )
+                .semantics { contentDescription = "Стекло зеркала" }
+                .testTag("mirror_touch_button")
+                .pointerInput(isEcho, synced, myPresent, isSolo, newspaperSelected, room.newspaperHeldToMirror) {
+                    detectTapGestures {
+                        if (!synced) {
+                            if (isSolo && myPresent) {
+                                onSoloSync()
+                            } else {
+                                onTogglePresence(!myPresent)
+                            }
+                        } else if (!isEcho && !room.newspaperHeldToMirror) {
+                            if (newspaperSelected) {
+                                onHoldNewspaper()
+                            } else {
+                                onLockedFeedback()
+                            }
+                        }
+                    }
+                }
         ) {
-            // Left: Mirror Glass Visual (Real reflection vs Echo 4 crimson symbols)
-            Box(
-                modifier = Modifier
-                    .weight(1.1f)
-                    .height(215.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (isEcho) EchoBackground else Color(0xFF28323B))
-                    .border(
-                        width = 3.5.dp,
-                        color = if (synced) (if (isEcho) EchoCyan else RealAmber) else ComicInk,
-                        shape = RoundedCornerShape(12.dp)
+            // Cracked mirror glass lines + spectral palm prints on left (Inspector) & right (Medium)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                // Antique vertical fracture line down center of mirror
+                val crack = Path().apply {
+                    moveTo(w * 0.49f, 0f)
+                    lineTo(w * 0.52f, h * 0.28f)
+                    lineTo(w * 0.47f, h * 0.52f)
+                    lineTo(w * 0.53f, h * 0.77f)
+                    lineTo(w * 0.49f, h)
+                }
+                drawPath(
+                    path = crack,
+                    color = if (synced) {
+                        (if (isEcho) EchoCyan else RealAmber).copy(alpha = 0.7f * resonancePulse)
+                    } else {
+                        Color.White.copy(alpha = 0.28f)
+                    },
+                    style = Stroke(if (synced) 3.5f else 2f)
+                )
+
+                // Left handprint glow (Inspector presence)
+                if (room.inspectorAtMirror || room.mirrorSynced) {
+                    val leftCenter = Offset(w * 0.28f, h * 0.52f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(RealAmber.copy(alpha = 0.36f * resonancePulse), Color.Transparent),
+                            center = leftCenter,
+                            radius = h * 0.36f
+                        ),
+                        radius = h * 0.36f,
+                        center = leftCenter
                     )
-                    .padding(12.dp),
+                    drawCircle(
+                        color = RealAmber.copy(alpha = 0.65f),
+                        radius = h * 0.14f,
+                        center = leftCenter,
+                        style = Stroke(2.5f)
+                    )
+                }
+
+                // Right handprint glow (Medium presence)
+                if (room.mediumAtMirror || room.mirrorSynced) {
+                    val rightCenter = Offset(w * 0.72f, h * 0.52f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            listOf(EchoCyan.copy(alpha = 0.36f * resonancePulse), Color.Transparent),
+                            center = rightCenter,
+                            radius = h * 0.36f
+                        ),
+                        radius = h * 0.36f,
+                        center = rightCenter
+                    )
+                    drawCircle(
+                        color = EchoCyan.copy(alpha = 0.65f),
+                        radius = h * 0.14f,
+                        center = rightCenter,
+                        style = Stroke(2.5f)
+                    )
+                }
+            }
+
+            // Tiny corner presence indicator dots on the antique frame (zero text)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (room.inspectorAtMirror || room.mirrorSynced) RealAmber
+                            else Color.White.copy(alpha = 0.16f)
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (room.mediumAtMirror || room.mirrorSynced) EchoCyan
+                            else Color.White.copy(alpha = 0.16f)
+                        )
+                )
+            }
+
+            // Center visual: Newspaper pressed against glass (Real) OR 4 Crimson Symbols (Echo)
+            Box(
+                modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
                 if (!isEcho) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (room.newspaperHeldToMirror) {
-                                "ГАЗЕТА ОТРАЖЕНА В ЗЕРКАЛЕ"
-                            } else if (synced) {
-                                "СТЕКЛО ВИБРИРУЕТ — СЛЫШЕН ГОЛОС ЭВЕЛИН"
-                            } else {
-                                "ТРЕСНУТОЕ СТАРИННОЕ ЗЕРКАЛО"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (synced) RealAmber else RealTextSecondary,
-                            textAlign = TextAlign.Center
-                        )
-                        if (room.newspaperHeldToMirror) {
-                            InventoryItemArt(item = InventoryItem.NEWSPAPER, modifier = Modifier.size(64.dp))
+                    if (room.newspaperHeldToMirror) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            InventoryItemArt(item = InventoryItem.NEWSPAPER, modifier = Modifier.size(82.dp))
                             Text(
-                                text = "«14 НОЯБРЯ 1924 • ЛУННОЕ ЗАТМЕНИЕ»\nМедиум теперь видит верный порядок 4 символов для дорожного сундука!",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = RealParchment,
-                                textAlign = TextAlign.Center
-                            )
-                        } else {
-                            Text(
-                                text = "Сквозь мутную амальгаму проступает холодный бирюзовый отблеск из Мира Эха.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = RealTextSecondary,
-                                textAlign = TextAlign.Center
+                                text = "14 НОЯБРЯ 1924",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = RealAmber
                             )
                         }
                     }
                 } else {
-                    // Medium sees the 4 crimson occult symbols (flipped & unnumbered before newspaper; aligned I-IV after!)
                     val displaySymbols = if (room.newspaperHeldToMirror) {
                         Level1Constants.TRUNK_SOLUTION
                     } else {
                         listOf(TrunkSymbol.KEY, TrunkSymbol.HOURGLASS, TrunkSymbol.MOON, TrunkSymbol.RAVEN)
                     }
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (room.newspaperHeldToMirror) {
-                                "ПОРЯДОК СИМВОЛОВ ДЛЯ СУНДУКА:"
-                            } else {
-                                "4 ПЕРЕВЁРНУТЫХ АЛЫХ СИМВОЛА (НУЖНА ГАЗЕТА)"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson,
-                            textAlign = TextAlign.Center
-                        )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            displaySymbols.forEachIndexed { idx, sym ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = if (room.newspaperHeldToMirror) {
-                                            listOf("I", "II", "III", "IV")[idx]
-                                        } else "?",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson
-                                    )
-                                    TrunkSymbolCanvas(
-                                        symbol = sym,
-                                        modifier = Modifier.size(56.dp),
-                                        strokeColor = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson,
-                                        fillColor = EchoCrimson.copy(alpha = 0.85f),
-                                        glowColor = EchoCrimson,
-                                        flippedHorizontally = !room.newspaperHeldToMirror
-                                    )
-                                }
+                        displaySymbols.forEachIndexed { idx, sym ->
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = if (room.newspaperHeldToMirror) {
+                                        listOf("I", "II", "III", "IV")[idx]
+                                    } else "?",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson
+                                )
+                                TrunkSymbolCanvas(
+                                    symbol = sym,
+                                    modifier = Modifier.size(64.dp),
+                                    strokeColor = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson,
+                                    fillColor = EchoCrimson.copy(alpha = 0.85f),
+                                    glowColor = EchoCrimson,
+                                    flippedHorizontally = !room.newspaperHeldToMirror
+                                )
                             }
                         }
                     }
                 }
             }
-
-            // Right: Sync Presence Badges & Action Controls
-            Column(
-                modifier = Modifier.weight(0.9f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                SyncPresenceRow(
-                    label = "Инспектор Грэм",
-                    active = room.inspectorAtMirror || room.mirrorSynced,
-                    activeColor = RealAmber
-                )
-                SyncPresenceRow(
-                    label = "Медиум Эвелин",
-                    active = room.mediumAtMirror || room.mirrorSynced,
-                    activeColor = EchoCyan
-                )
-
-                if (!synced) {
-                    ComicButton(
-                        onClick = { onTogglePresence(!myPresent) },
-                        containerColor = if (myPresent) SuccessBrass else (if (isEcho) EchoCyan else RealAmber),
-                        contentColor = ComicInk,
-                        modifier = Modifier.fillMaxWidth().testTag("mirror_touch_button")
-                    ) {
-                        Icon(Icons.Default.PanTool, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (myPresent) "Ладонь на стекле (ждём...)" else "Коснуться зеркала",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                    if (isSolo) {
-                        ComicButton(
-                            onClick = onSoloSync,
-                            containerColor = EchoSurface,
-                            contentColor = EchoCyan,
-                            borderColor = EchoCyan,
-                            modifier = Modifier.fillMaxWidth().testTag("mirror_solo_sync_button")
-                        ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Синхронизировать (соло)", style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                }
-
-                if (!isEcho && !room.newspaperHeldToMirror) {
-                    ComicButton(
-                        onClick = onHoldNewspaper,
-                        enabled = synced && room.newspaperPickedUp,
-                        containerColor = RealAmber,
-                        contentColor = ComicInk,
-                        modifier = Modifier.fillMaxWidth().testTag("mirror_hold_newspaper_button")
-                    ) {
-                        Text(
-                            text = if (!room.newspaperPickedUp) {
-                                "Нужна газета с кресла"
-                            } else {
-                                "Поднести газету к стеклу"
-                            },
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-
-                if (isEcho && !room.newspaperHeldToMirror && synced) {
-                    Text(
-                        text = "Резонанс активен! Скажите Инспектору поднести газету с датой затмения к зеркалу.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = EchoCyan
-                    )
-                }
-            }
         }
     }
 }
 
-@Composable
-private fun SyncPresenceRow(label: String, active: Boolean, activeColor: Color) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(ComicInk.copy(alpha = 0.45f))
-            .border(1.5.dp, if (active) activeColor else Color.Gray.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = RealTextPrimary)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(if (active) activeColor else Color.Gray)
-            )
-            Text(
-                text = if (active) "У зеркала" else "Нет",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (active) activeColor else RealTextSecondary
-            )
-        }
-    }
-}
-
+/**
+ * Pure Unsolved Case tactile Grandfather Clock:
+ * - Echo World: Spinning chaotic clock face only.
+ * - Real World (Locked): Physical glass cabinet door with brass keyhole —
+ *   Inspector must manually select the Brass Key in inventory and tap directly on the keyhole!
+ * - Real World (Unlocked): 3 hanging brass weights on chains across 5 notches —
+ *   player physically grabs and drags each brass cylinder up/down along its chain!
+ */
 @Composable
 fun GrandfatherClockPopup(
     room: GameRoom,
     isEcho: Boolean,
+    brassKeySelected: Boolean,
     onUnlockClock: () -> Unit,
     onAdjustWeights: (Int, Int, Int) -> Unit,
+    onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "clock_popup_spin")
@@ -318,30 +318,30 @@ fun GrandfatherClockPopup(
         animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
         label = "clock_hand_spin"
     )
+    var lockRattle by remember { mutableFloatStateOf(0f) }
+    val animatedRattle by animateFloatAsState(
+        targetValue = lockRattle,
+        animationSpec = spring(dampingRatio = 0.35f, stiffness = 700f),
+        finishedListener = { lockRattle = 0f },
+        label = "clock_lock_rattle"
+    )
 
     ComicPopupFrame(
-        title = if (isEcho) "Напольные часы (Мир Эха)" else "Напольные часы с гирями",
-        subtitle = when {
-            isEcho -> "Стрелки хаотично вращаются — часы связаны с призраком у двери и камином"
-            !room.clockUnlocked -> "Стеклянная дверца закрыта на небольшой латунный навесной замок"
-            room.paintingShifted -> "Механизм сработал! Картина над камином сдвинулась."
-            else -> "Выставьте 3 латунные гири по высоте (уровни 1–5) по подсказке Медиума"
-        },
+        title = "Напольные часы",
         isEcho = isEcho,
         onClose = onClose
     ) {
         if (isEcho) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(160.dp)
+                        .size(176.dp)
                         .clip(CircleShape)
                         .background(EchoBackground)
-                        .border(3.dp, EchoCyan, CircleShape),
+                        .border(2.5.dp, EchoCyan, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
@@ -363,81 +363,109 @@ fun GrandfatherClockPopup(
                         drawLine(EchoCrimson, Offset(cx, cy), Offset(cx + (cos(a2) * r * 0.56f).toFloat(), cy + (sin(a2) * r * 0.56f).toFloat()), strokeWidth = 4f, cap = StrokeCap.Round)
                     }
                 }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = if (room.clockUnlocked) {
-                            "Инспектор отпер дверцу часов! Срочно осмотрите Призрака у входной двери — он указывает на камин!"
-                        } else {
-                            "Бешеное вращение стрелок привлекает внимание к этим часам. Пусть Инспектор откроет навесной замок латунным ключом из сундука."
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = EchoTextPrimary
-                    )
-                }
             }
         } else if (!room.clockUnlocked) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            // Physical locked wooden/glass cabinet door with tactile brass keyhole
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(210.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Brush.verticalGradient(listOf(Color(0xFF332114), Color(0xFF1D120B))))
+                    .border(2.5.dp, Color(0xFF6B4A27), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Default.Lock, contentDescription = null, tint = RealAmber, modifier = Modifier.size(56.dp))
-                Text(
-                    text = if (room.brassKeyPickedUp) {
-                        "У вас есть Латунный ключ из дорожного сундука! Отоприте дверцу часов."
-                    } else {
-                        "Дверца заперта. Найдите латунный ключ в дорожном сундуке."
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = RealTextPrimary,
-                    textAlign = TextAlign.Center
-                )
-                ComicButton(
-                    onClick = onUnlockClock,
-                    enabled = room.brassKeyPickedUp,
-                    containerColor = RealAmber,
-                    contentColor = ComicInk,
-                    modifier = Modifier.testTag("unlock_clock_button")
+                // Physical brass padlock / keyhole plate
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(animatedRattle.roundToInt(), 0) }
+                        .size(width = 88.dp, height = 112.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            if (brassKeySelected) {
+                                onUnlockClock()
+                            } else {
+                                lockRattle = 10f
+                                onLockedFeedback()
+                            }
+                        }
+                        .semantics { contentDescription = "Замочная скважина часов" }
+                        .testTag("unlock_clock_button"),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Открыть латунным ключом", style = MaterialTheme.typography.labelLarge)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = size.width / 2f
+                        // Padlock shackle
+                        drawArc(
+                            color = Color(0xFFB58A3C),
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = Offset(cx - 22f, 10f),
+                            size = Size(44f, 44f),
+                            style = Stroke(7f)
+                        )
+                        // Brass lock body
+                        drawRoundRect(
+                            brush = Brush.verticalGradient(listOf(Color(0xFFDAA84A), Color(0xFF8C6220))),
+                            topLeft = Offset(cx - 32f, 36f),
+                            size = Size(64f, 62f),
+                            cornerRadius = CornerRadius(10f, 10f)
+                        )
+                        drawRoundRect(
+                            color = ComicInk,
+                            topLeft = Offset(cx - 32f, 36f),
+                            size = Size(64f, 62f),
+                            cornerRadius = CornerRadius(10f, 10f),
+                            style = Stroke(3f)
+                        )
+                        // Keyhole cutout
+                        drawCircle(ComicInk, radius = 8f, center = Offset(cx, 60f))
+                        val slit = Path().apply {
+                            moveTo(cx - 4f, 64f)
+                            lineTo(cx + 4f, 64f)
+                            lineTo(cx + 6f, 84f)
+                            lineTo(cx - 6f, 84f)
+                            close()
+                        }
+                        drawPath(slit, ComicInk)
+                    }
                 }
             }
         } else {
-            // 3 movable brass weights on chains (levels 1 = top .. 5 = bottom)
+            // 3 physical hanging brass weights on chains — drag each weight directly up/down across 5 notches!
             val left = room.clockWeightLeft.toInt().coerceIn(1, 5)
             val center = room.clockWeightCenter.toInt().coerceIn(1, 5)
             val right = room.clockWeightRight.toInt().coerceIn(1, 5)
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(216.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF1A110B))
+                    .border(2.dp, Color(0xFF5A3F22), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 24.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ClockWeightColumn(
-                    label = "ЛЕВАЯ",
+                DraggableClockWeightTrack(
                     level = left,
                     solved = room.paintingShifted,
-                    onUp = { onAdjustWeights(left - 1, center, right) },
-                    onDown = { onAdjustWeights(left + 1, center, right) },
-                    tagPrefix = "weight_left"
+                    onLevelChange = { next -> onAdjustWeights(next, center, right) },
+                    tag = "weight_left_track"
                 )
-                ClockWeightColumn(
-                    label = "ЦЕНТР",
+                DraggableClockWeightTrack(
                     level = center,
                     solved = room.paintingShifted,
-                    onUp = { onAdjustWeights(left, center - 1, right) },
-                    onDown = { onAdjustWeights(left, center + 1, right) },
-                    tagPrefix = "weight_center"
+                    onLevelChange = { next -> onAdjustWeights(left, next, right) },
+                    tag = "weight_center_track"
                 )
-                ClockWeightColumn(
-                    label = "ПРАВАЯ",
+                DraggableClockWeightTrack(
                     level = right,
                     solved = room.paintingShifted,
-                    onUp = { onAdjustWeights(left, center, right - 1) },
-                    onDown = { onAdjustWeights(left, center, right + 1) },
-                    tagPrefix = "weight_right"
+                    onLevelChange = { next -> onAdjustWeights(left, center, next) },
+                    tag = "weight_right_track"
                 )
             }
         }
@@ -445,125 +473,211 @@ fun GrandfatherClockPopup(
 }
 
 @Composable
-private fun ClockWeightColumn(
-    label: String,
+private fun DraggableClockWeightTrack(
     level: Int,
     solved: Boolean,
-    onUp: () -> Unit,
-    onDown: () -> Unit,
-    tagPrefix: String
+    onLevelChange: (Int) -> Unit,
+    tag: String
 ) {
-    val romanLevels = listOf("I", "II", "III", "IV", "V")
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    var trackHeightPx by remember { mutableFloatStateOf(1f) }
+    var draggingFraction by remember { mutableStateOf<Float?>(null) }
+    var currentCommittedLevel by remember(level) { mutableIntStateOf(level) }
+
+    fun fractionForLevel(lvl: Int): Float = 0.14f + (lvl - 1) * 0.18f
+
+    fun levelForFraction(frac: Float): Int {
+        val raw = ((frac - 0.14f) / 0.18f).roundToInt() + 1
+        return raw.coerceIn(1, 5)
+    }
+
+    val targetFraction = draggingFraction ?: fractionForLevel(level)
+    val smoothFraction by animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f),
+        label = "weight_chain_y"
+    )
+
+    Box(
+        modifier = Modifier
+            .width(88.dp)
+            .height(194.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(RealBackground)
+            .border(
+                width = 2.dp,
+                color = if (solved) SuccessBrass else ComicInk,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1).toFloat() }
+            .semantics { contentDescription = "Гиря на цепи" }
+            .testTag(tag)
+            .pointerInput(solved, level) {
+                if (solved) return@pointerInput
+                detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        val frac = (offset.y / trackHeightPx).coerceIn(0.10f, 0.90f)
+                        draggingFraction = frac
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        val base = draggingFraction ?: fractionForLevel(currentCommittedLevel)
+                        val nextFrac = (base + dragAmount / trackHeightPx).coerceIn(0.10f, 0.90f)
+                        draggingFraction = nextFrac
+                        val snapped = levelForFraction(nextFrac)
+                        if (snapped != currentCommittedLevel) {
+                            currentCommittedLevel = snapped
+                            onLevelChange(snapped)
+                        }
+                    },
+                    onDragEnd = { draggingFraction = null },
+                    onDragCancel = { draggingFraction = null }
+                )
+            }
     ) {
-        Text(
-            text = "$label • ${romanLevels[(level - 1).coerceIn(0, 4)]}",
-            style = MaterialTheme.typography.labelLarge,
-            color = if (solved) SuccessBrass else RealAmber
-        )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                IconButton(
-                    onClick = onUp,
-                    enabled = !solved && level > 1,
-                    modifier = Modifier.testTag("${tagPrefix}_up")
-                ) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Поднять гирю $label", tint = RealAmber)
-                }
-                IconButton(
-                    onClick = onDown,
-                    enabled = !solved && level < 5,
-                    modifier = Modifier.testTag("${tagPrefix}_down")
-                ) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = "Опустить гирю $label", tint = RealAmber)
-                }
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val cx = size.width / 2f
+            // 5 engraved brass height notches
+            for (n in 1..5) {
+                val y = size.height * fractionForLevel(n)
+                drawLine(
+                    color = RealAmber.copy(alpha = 0.28f),
+                    start = Offset(10f, y),
+                    end = Offset(size.width - 10f, y),
+                    strokeWidth = 2f
+                )
             }
-            // Visual chain & brass cylinder weight across 5 notched height marks
-            Box(
-                modifier = Modifier
-                    .size(width = 66.dp, height = 160.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(RealBackground)
-                    .border(2.5.dp, ComicInk, RoundedCornerShape(8.dp))
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    // 5 height notch lines
-                    for (n in 1..5) {
-                        val y = size.height * (0.14f + (n - 1) * 0.18f)
-                        drawLine(
-                            color = RealTextSecondary.copy(alpha = 0.35f),
-                            start = Offset(8f, y),
-                            end = Offset(size.width - 8f, y),
-                            strokeWidth = 2f
-                        )
-                    }
-                    val weightY = size.height * (0.14f + (level - 1) * 0.18f)
-                    // Chain from top to weight
-                    drawLine(
-                        color = RealAmber.copy(alpha = 0.8f),
-                        start = Offset(cx, 0f),
-                        end = Offset(cx, weightY),
-                        strokeWidth = 4f
-                    )
-                    // Brass cylinder weight
-                    drawRoundRect(
-                        color = if (solved) SuccessBrass else RealAmber,
-                        topLeft = Offset(cx - 16f, weightY - 12f),
-                        size = androidx.compose.ui.geometry.Size(32f, 34f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f)
-                    )
-                    drawRoundRect(
-                        color = ComicInk,
-                        topLeft = Offset(cx - 16f, weightY - 12f),
-                        size = androidx.compose.ui.geometry.Size(32f, 34f),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f, 6f),
-                        style = Stroke(3f)
-                    )
-                }
-            }
+            val weightY = size.height * smoothFraction
+            // Hanging chain links
+            drawLine(
+                color = RealAmber.copy(alpha = 0.85f),
+                start = Offset(cx, 0f),
+                end = Offset(cx, weightY - 16f),
+                strokeWidth = 4.5f
+            )
+            // Heavy brass cylinder weight
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    if (solved) listOf(Color(0xFF7CA354), SuccessBrass, Color(0xFF60823E))
+                    else listOf(Color(0xFF9C6D24), RealAmber, Color(0xFF7A531A))
+                ),
+                topLeft = Offset(cx - 20f, weightY - 18f),
+                size = Size(40f, 42f),
+                cornerRadius = CornerRadius(7f, 7f)
+            )
+            drawRoundRect(
+                color = ComicInk,
+                topLeft = Offset(cx - 20f, weightY - 18f),
+                size = Size(40f, 42f),
+                cornerRadius = CornerRadius(7f, 7f),
+                style = Stroke(2.5f)
+            )
         }
     }
 }
 
+/**
+ * Pure Unsolved Case tactile Door Ghost:
+ * No button! Player physically drags/swipes horizontally rightward along the ghost's pointing arm
+ * to follow its gesture toward the fireplace and ignite the 3 crimson glyphs.
+ */
 @Composable
 fun DoorGhostPopup(
     room: GameRoom,
     onTriggerGlyphs: () -> Unit,
     onClose: () -> Unit
 ) {
+    var swipeProgress by remember(room.fireplaceGlyphsRevealed) {
+        mutableFloatStateOf(if (room.fireplaceGlyphsRevealed) 1f else 0f)
+    }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
     ComicPopupFrame(
-        title = "Призрак у входной двери",
-        subtitle = "Реакция в реальном времени на открытие напольных часов",
+        title = "Призрак у двери",
         isEcho = true,
         onClose = onClose
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = if (room.fireplaceGlyphsRevealed) {
-                    "Призрак застыл, вытянув руку прямо к камину! Осмотрите стену у камина — там вспыхнули 3 алых глифа высоты."
-                } else {
-                    "Едва Инспектор отпер замок напольных часов, у запертой двери проявился тревожный силуэт. Он медленно оборачивается к вам..."
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = EchoTextPrimary,
-                textAlign = TextAlign.Center
-            )
-            if (!room.fireplaceGlyphsRevealed) {
-                ComicButton(
-                    onClick = onTriggerGlyphs,
-                    containerColor = EchoCyan,
-                    contentColor = ComicInk,
-                    modifier = Modifier.testTag("door_ghost_follow_gaze_button")
-                ) {
-                    Text("Проследить за жестом призрака →", style = MaterialTheme.typography.labelLarge)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(EchoBackground)
+                .border(2.dp, EchoCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                .onSizeChanged { canvasSize = it }
+                .semantics { contentDescription = "Призрак указывает вправо" }
+                .testTag("door_ghost_follow_gaze_button")
+                .pointerInput(room.fireplaceGlyphsRevealed) {
+                    if (room.fireplaceGlyphsRevealed) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            if (dragAmount > 0f) {
+                                val width = canvasSize.width.coerceAtLeast(1).toFloat()
+                                swipeProgress = (swipeProgress + dragAmount / (width * 0.45f)).coerceIn(0f, 1f)
+                                if (swipeProgress >= 0.92f) {
+                                    onTriggerGlyphs()
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (swipeProgress < 0.92f) swipeProgress = 0f
+                        },
+                        onDragCancel = {
+                            if (swipeProgress < 0.92f) swipeProgress = 0f
+                        }
+                    )
                 }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                // Spectral figure on the left pointing rightward toward embers on the right
+                val gx = w * 0.28f
+                val gy = h * 0.56f
+                val body = Path().apply {
+                    moveTo(gx, gy - h * 0.24f)
+                    lineTo(gx + w * 0.08f, gy - h * 0.08f)
+                    lineTo(gx + w * 0.24f, gy - h * 0.04f)
+                    lineTo(gx + w * 0.23f, gy + h * 0.03f)
+                    lineTo(gx + w * 0.08f, gy + h * 0.05f)
+                    lineTo(gx + w * 0.10f, gy + h * 0.38f)
+                    lineTo(gx - w * 0.09f, gy + h * 0.38f)
+                    lineTo(gx - w * 0.07f, gy - h * 0.08f)
+                    close()
+                }
+                drawPath(body, EchoCyan.copy(alpha = 0.24f))
+                drawPath(body, EchoCyan, style = Stroke(3.2f))
+                drawCircle(EchoCyan.copy(alpha = 0.28f), radius = h * 0.11f, center = Offset(gx, gy - h * 0.31f))
+                drawCircle(EchoCyan, radius = h * 0.11f, center = Offset(gx, gy - h * 0.31f), style = Stroke(3f))
+
+                // Glowing trace extending rightward as player follows the pointing gesture
+                val trailStartX = gx + w * 0.24f
+                val trailEndX = trailStartX + (w * 0.36f) * swipeProgress
+                if (swipeProgress > 0.02f) {
+                    drawLine(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(EchoCyan, EchoCrimson),
+                            startX = trailStartX,
+                            endX = trailEndX
+                        ),
+                        start = Offset(trailStartX, gy - h * 0.01f),
+                        end = Offset(trailEndX, gy - h * 0.01f),
+                        strokeWidth = 6f,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Distant crimson hearth glow on the right
+                val emberAlpha = 0.14f + swipeProgress * 0.65f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        listOf(EchoCrimson.copy(alpha = emberAlpha), Color.Transparent),
+                        center = Offset(w * 0.86f, gy),
+                        radius = h * 0.42f
+                    ),
+                    radius = h * 0.42f,
+                    center = Offset(w * 0.86f, gy)
+                )
             }
         }
     }
@@ -575,119 +689,183 @@ fun FireplaceGlyphsPopup(
     onClose: () -> Unit
 ) {
     ComicPopupFrame(
-        title = "Стена над камином (Мир Эха)",
-        subtitle = if (room.fireplaceGlyphsRevealed) {
-            "3 пылающих алых глифа высоты для гирь в напольных часах"
-        } else {
-            "Обычная сажа и холодный пепел — следов пока не видно"
-        },
+        title = "Камин",
         isEcho = true,
         onClose = onClose
     ) {
         if (!room.fireplaceGlyphsRevealed) {
-            Text(
-                text = "В очаге мелькают слабые искры, но глифы ещё не проявились. Дождитесь, пока Инспектор отопрёт напольные часы, и обратитесь к Призраку у входной двери.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = EchoTextSecondary,
-                modifier = Modifier.padding(vertical = 16.dp)
-            )
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(180.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(EchoBackground)
+                    .border(1.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    val glyphs = listOf(
-                        Pair("I", Level1Constants.WEIGHT_LEFT_TARGET),
-                        Pair("II", Level1Constants.WEIGHT_CENTER_TARGET),
-                        Pair("III", Level1Constants.WEIGHT_RIGHT_TARGET)
-                    )
-                    glyphs.forEach { (numeral, level) ->
-                        ComicSurface(
-                            backgroundColor = EchoBackground,
-                            borderColor = EchoCrimson,
-                            borderWidth = 2.5.dp,
-                            cornerRadius = 10.dp
+                Text(
+                    text = "Холодный пепел.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = RealTextSecondary
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                val glyphs = listOf(
+                    Pair("I", Level1Constants.WEIGHT_LEFT_TARGET),
+                    Pair("II", Level1Constants.WEIGHT_CENTER_TARGET),
+                    Pair("III", Level1Constants.WEIGHT_RIGHT_TARGET)
+                )
+                glyphs.forEach { (numeral, level) ->
+                    ComicSurface(
+                        backgroundColor = EchoBackground,
+                        borderColor = EchoCrimson,
+                        borderWidth = 2.dp,
+                        cornerRadius = 10.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Text(numeral, style = MaterialTheme.typography.labelLarge, color = EchoCyan)
-                                HeightGlyphCanvas(
-                                    activeLevel = level,
-                                    modifier = Modifier.size(width = 84.dp, height = 128.dp)
-                                )
-                            }
+                            Text(numeral, style = MaterialTheme.typography.labelLarge, color = EchoCyan)
+                            HeightGlyphCanvas(
+                                activeLevel = level,
+                                modifier = Modifier.size(width = 84.dp, height = 128.dp)
+                            )
                         }
                     }
                 }
-                Text(
-                    text = "Посчитайте на каком из пяти делений сверху горит метка каждого глифа — и передайте Инспектору положение для трёх гирь.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = EchoTextPrimary,
-                    textAlign = TextAlign.Center
-                )
             }
         }
     }
 }
 
+/**
+ * Pure Unsolved Case tactile Painting & Wall Safe:
+ * - Before clock weights are solved: dragging the gilded painting rattles slightly and resists.
+ * - After clock mechanism unlocks it (`room.paintingShifted`): the painting sits slightly ajar;
+ *   player physically slides the painting frame rightward to reveal the dark wall safe,
+ *   then taps directly on the Study Key inside!
+ */
 @Composable
 fun PaintingSafePopup(
     room: GameRoom,
     onPickupStudyKey: () -> Unit,
+    onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    var slidePx by remember(room.paintingShifted) {
+        mutableFloatStateOf(if (room.paintingShifted) 36f else 0f)
+    }
+    var boxWidthPx by remember { mutableFloatStateOf(1f) }
+    val animatedSlidePx by animateFloatAsState(
+        targetValue = slidePx,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 280f),
+        label = "painting_slide_px"
+    )
+    val safeExposed = room.paintingShifted && slidePx >= boxWidthPx * 0.34f
+
     ComicPopupFrame(
-        title = if (room.paintingShifted) "Тайник за картиной" else "Картина над камином",
-        subtitle = if (room.paintingShifted) {
-            "Потайная ниша в стене открыта!"
-        } else {
-            "Тяжёлая рама намертво закреплена скрытым механизмом"
-        },
+        title = if (safeExposed) "Тайник" else "Картина",
         isEcho = false,
         onClose = onClose
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF140D09))
+                .border(2.dp, Color(0xFF473321), RoundedCornerShape(10.dp))
+                .onSizeChanged { boxWidthPx = it.width.coerceAtLeast(1).toFloat() },
+            contentAlignment = Alignment.Center
         ) {
-            if (!room.paintingShifted) {
-                Text(
-                    text = "Вы ощупываете резную раму пейзажа — за полотном явно слышится пустота, но сдвинуть её силой невозможно. Похоже, замок связан с противовесом напольных часов.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = RealTextPrimary,
-                    textAlign = TextAlign.Center
-                )
-            } else {
-                InventoryItemArt(item = InventoryItem.STUDY_KEY, modifier = Modifier.size(72.dp))
-                Text(
-                    text = if (room.studyKeyPickedUp) {
-                        "Тайник пуст. Ключ от Кабинета уже у вас — пройдите к двери в Кабинет или откройте Доску дедукции!"
-                    } else {
-                        "В нише лежит массивный старинный Ключ от Кабинета лорда Блэквуда!"
-                    },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = RealTextPrimary,
-                    textAlign = TextAlign.Center
-                )
-                if (!room.studyKeyPickedUp) {
-                    ComicButton(
-                        onClick = onPickupStudyKey,
-                        containerColor = RealAmber,
-                        contentColor = ComicInk,
-                        modifier = Modifier.testTag("pickup_study_key_button")
+            // Recessed wall safe behind the painting (left-center)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 42.dp)
+                    .size(width = 148.dp, height = 148.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF0C0806))
+                    .border(2.5.dp, Color(0xFF3E2F23), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (room.paintingShifted && !room.studyKeyPickedUp) {
+                    Box(
+                        modifier = Modifier
+                            .size(100.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = safeExposed) { onPickupStudyKey() }
+                            .semantics { contentDescription = InventoryItem.STUDY_KEY.title }
+                            .testTag("pickup_study_key_button"),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Забрать Ключ от Кабинета", style = MaterialTheme.typography.labelLarge)
+                        InventoryItemArt(item = InventoryItem.STUDY_KEY, modifier = Modifier.size(78.dp))
                     }
+                }
+            }
+
+            // Movable gilded oil-painting frame covering the wall safe
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(animatedSlidePx.roundToInt(), 0) }
+                    .size(width = 250.dp, height = 176.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF2B343E), Color(0xFF1D241E), Color(0xFF15120F))
+                        )
+                    )
+                    .border(8.dp, Color(0xFF7B5B2E), RoundedCornerShape(6.dp))
+                    .pointerInput(room.paintingShifted, boxWidthPx) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                if (!room.paintingShifted) {
+                                    // Locked resistance: barely budges 8px
+                                    slidePx = (slidePx + dragAmount * 0.15f).coerceIn(-8f, 8f)
+                                } else {
+                                    val maxSlide = boxWidthPx * 0.48f
+                                    slidePx = (slidePx + dragAmount).coerceIn(24f, maxSlide)
+                                }
+                            },
+                            onDragEnd = {
+                                if (!room.paintingShifted) {
+                                    slidePx = 0f
+                                    onLockedFeedback()
+                                } else {
+                                    val maxSlide = boxWidthPx * 0.46f
+                                    slidePx = if (slidePx > boxWidthPx * 0.24f) maxSlide else 36f
+                                }
+                            },
+                            onDragCancel = {
+                                if (!room.paintingShifted) slidePx = 0f
+                            }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                // Atmospheric moonlit manor silhouette painted on canvas
+                Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                    drawCircle(
+                        color = Color(0xFFD6B985).copy(alpha = 0.72f),
+                        radius = size.minDimension * 0.14f,
+                        center = Offset(size.width * 0.74f, size.height * 0.28f)
+                    )
+                    val hill = Path().apply {
+                        moveTo(0f, size.height)
+                        lineTo(0f, size.height * 0.65f)
+                        lineTo(size.width * 0.38f, size.height * 0.45f)
+                        lineTo(size.width * 0.68f, size.height * 0.72f)
+                        lineTo(size.width, size.height * 0.56f)
+                        lineTo(size.width, size.height)
+                        close()
+                    }
+                    drawPath(hill, Color(0xFF0E0D0C))
                 }
             }
         }
@@ -697,58 +875,113 @@ fun PaintingSafePopup(
 @Composable
 fun FrontDoorPopup(onClose: () -> Unit) {
     ComicPopupFrame(
-        title = "Входная дверь с цепями",
-        subtitle = "За витражами бушует ледяной ноябрьский буран",
+        title = "Входная дверь",
         isEcho = false,
         onClose = onClose
     ) {
-        Text(
-            text = "Массивные дубовые створки опутаны тяжёлой железной цепью и заперты на амбарный замок изнутри. Кто-то намеренно отрезал путь к бегству, когда раздался выстрел. Выбраться через парадный вход невозможно — нужно идти вглубь особняка, в Кабинет лорда.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = RealTextPrimary,
-            modifier = Modifier.padding(vertical = 8.dp)
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(170.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1F1610))
+                .border(2.dp, Color(0xFF4F3824), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val h = size.height
+                val w = size.width
+                // Heavy iron chains crisscrossing the oak doors
+                drawLine(Color(0xFF5D6268), Offset(0f, h * 0.30f), Offset(w, h * 0.70f), strokeWidth = 10f)
+                drawLine(Color(0xFF5D6268), Offset(0f, h * 0.70f), Offset(w, h * 0.30f), strokeWidth = 10f)
+                drawCircle(Color(0xFF3E4247), radius = 26f, center = Offset(w * 0.5f, h * 0.5f))
+                drawCircle(ComicInk, radius = 26f, center = Offset(w * 0.5f, h * 0.5f), style = Stroke(3.5f))
+            }
+        }
     }
 }
 
+/**
+ * Pure Unsolved Case tactile Study Door:
+ * Physical heavy oak door with ornate brass keyhole — no shortcut button!
+ * Inspector must manually select the Study Key from the bottom inventory strip
+ * and tap directly on the keyhole to unlock the door and open the Deduction Board!
+ */
 @Composable
 fun StudyDoorPopup(
     room: GameRoom,
+    studyKeySelected: Boolean,
     onOpenDeduction: () -> Unit,
+    onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    var rattle by remember { mutableFloatStateOf(0f) }
+    val animatedRattle by animateFloatAsState(
+        targetValue = rattle,
+        animationSpec = spring(dampingRatio = 0.35f, stiffness = 700f),
+        finishedListener = { rattle = 0f },
+        label = "study_door_rattle"
+    )
+
     ComicPopupFrame(
-        title = "Проход вглубь особняка (Кабинет)",
-        subtitle = "Финал Уровня I «Фойе»",
+        title = "Дверь в Кабинет",
         isEcho = false,
         onClose = onClose
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(210.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF2D1D12), Color(0xFF1A100A))))
+                .border(2.5.dp, Color(0xFF6B4A27), RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
         ) {
-            val ready = room.isReadyForDeduction()
-            Text(
-                text = if (ready) {
-                    "У вас есть Ключ от Кабинета и ключевая улика — окровавленный платок «Г.В.». Перед тем как открыть дверь, заполните вместе с Медиумом Доску дедукции!"
-                } else {
-                    "Дверь в Кабинет заперта. Чтобы открыть её и перейти на 2-й уровень, найдите ключевые улики в сундуке и достаньте Ключ от Кабинета из тайника за картиной."
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = RealTextPrimary,
-                textAlign = TextAlign.Center
-            )
-            ComicButton(
-                onClick = onOpenDeduction,
-                containerColor = if (ready) RealAmber else RealBackground,
-                contentColor = if (ready) ComicInk else RealTextPrimary,
-                borderColor = RealAmber,
-                modifier = Modifier.testTag("study_door_open_deduction_button")
+            // Ornate antique brass lock escutcheon & keyhole
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(animatedRattle.roundToInt(), 0) }
+                    .size(width = 86.dp, height = 136.dp)
+                    .clip(RoundedCornerShape(43.dp))
+                    .clickable {
+                        if (studyKeySelected && room.studyKeyPickedUp) {
+                            onOpenDeduction()
+                        } else {
+                            rattle = 10f
+                            onLockedFeedback()
+                        }
+                    }
+                    .semantics { contentDescription = "Замочная скважина двери в Кабинет" }
+                    .testTag("study_door_open_deduction_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Открыть Доску дедукции", style = MaterialTheme.typography.labelLarge)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xFFDAA84A), Color(0xFF7B541B))),
+                        topLeft = Offset(10f, 8f),
+                        size = Size(size.width - 20f, size.height - 16f),
+                        cornerRadius = CornerRadius(36f, 36f)
+                    )
+                    drawRoundRect(
+                        color = ComicInk,
+                        topLeft = Offset(10f, 8f),
+                        size = Size(size.width - 20f, size.height - 16f),
+                        cornerRadius = CornerRadius(36f, 36f),
+                        style = Stroke(3f)
+                    )
+                    // Keyhole silhouette
+                    drawCircle(ComicInk, radius = 10f, center = Offset(cx, cy - 10f))
+                    val slit = Path().apply {
+                        moveTo(cx - 5f, cy - 4f)
+                        lineTo(cx + 5f, cy - 4f)
+                        lineTo(cx + 8f, cy + 28f)
+                        lineTo(cx - 8f, cy + 28f)
+                        close()
+                    }
+                    drawPath(slit, ComicInk)
+                }
             }
         }
     }

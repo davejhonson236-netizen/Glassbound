@@ -9,6 +9,7 @@ import com.example.data.InventoryItem
 import com.example.data.JoinedRoomInfo
 import com.example.data.LanDirectGameSessionRepository
 import com.example.data.Level1Constants
+import com.example.data.Level1HintEngine
 import com.example.data.PlayerRole
 import com.example.data.RoomCodeCodec
 import com.example.data.SoloLocalGameSessionRepository
@@ -331,6 +332,128 @@ class Level1PlaythroughTest {
         advanceUntilIdle()
 
         assertEquals("COMPLETED", vm.uiState.value.room?.status)
+        vm.returnToTitle()
+    }
+
+    @Test
+    fun `rewarded ad hint unlocks strictly after full ad completion and advances with puzzles`() = runTest(testDispatcher) {
+        val soloRepo = SoloLocalGameSessionRepository()
+        val vm = GameViewModel(
+            coopRepository = FakePeerCoopRepository("unused", InMemoryCoopBackend()),
+            soloRepository = soloRepo
+        )
+
+        vm.startSoloTestSession(startWithPrologue = false)
+        advanceUntilIdle()
+
+        val initialRoom = vm.uiState.value.room!!
+        val stage1 = Level1HintEngine.resolveStage(initialRoom, PlayerRole.INSPECTOR)
+        assertEquals("INSP_PENCIL", stage1.id)
+        val tier1Key = Level1HintEngine.hintKey(stage1.id, 1)
+
+        // Open hint modal -> start ad -> cancel early => hint must remain locked
+        vm.openHintModal()
+        assertTrue(vm.uiState.value.hintModalOpen)
+        vm.startRewardedAdForHint(tier1Key)
+        assertEquals(tier1Key, vm.uiState.value.pendingRewardedAdHintKey)
+        vm.cancelRewardedAdWithoutReward()
+        assertNull(vm.uiState.value.pendingRewardedAdHintKey)
+        assertFalse(tier1Key in vm.uiState.value.unlockedHintKeys)
+
+        // Watch ad fully -> hint unlocks
+        vm.startRewardedAdForHint(tier1Key)
+        vm.completeRewardedAdAndUnlockHint()
+        assertNull(vm.uiState.value.pendingRewardedAdHintKey)
+        assertTrue(tier1Key in vm.uiState.value.unlockedHintKeys)
+
+        // Advancing puzzle advances contextual hint stage for Inspector & Medium
+        vm.openHotspot(HotspotId.PENCIL)
+        advanceUntilIdle()
+        val stage2 = Level1HintEngine.resolveStage(vm.uiState.value.room!!, PlayerRole.INSPECTOR)
+        assertEquals("INSP_GUESTBOOK", stage2.id)
+        val medStage = Level1HintEngine.resolveStage(vm.uiState.value.room!!, PlayerRole.MEDIUM)
+        assertEquals("MED_DESK_GHOST", medStage.id)
+
+        vm.returnToTitle()
+    }
+
+    @Test
+    fun `pickup preview requires confirmation before adding item to pocket`() = runTest(testDispatcher) {
+        val soloRepo = SoloLocalGameSessionRepository()
+        val vm = GameViewModel(
+            coopRepository = FakePeerCoopRepository("unused", InMemoryCoopBackend()),
+            soloRepository = soloRepo
+        )
+
+        vm.startSoloTestSession(startWithPrologue = false)
+        advanceUntilIdle()
+
+        // Request pickup opens close-up preview without picking up yet
+        vm.requestItemPickup(InventoryItem.PENCIL)
+        assertEquals(InventoryItem.PENCIL, vm.uiState.value.pendingPickupItem)
+        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
+
+        // Dismiss leaves item in scene
+        vm.dismissPendingPickup()
+        assertNull(vm.uiState.value.pendingPickupItem)
+        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
+
+        // Confirm adds item into the pocket
+        vm.requestItemPickup(InventoryItem.PENCIL)
+        vm.confirmPendingPickup()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingPickupItem)
+        assertTrue(vm.uiState.value.room!!.pencilPickedUp)
+        assertTrue(InventoryItem.PENCIL in vm.uiState.value.room!!.inspectorInventory())
+
+        // Pocket toggle & item equipping
+        vm.togglePocket()
+        assertTrue(vm.uiState.value.pocketOpen)
+        vm.selectInventoryItem(InventoryItem.PENCIL)
+        assertEquals(InventoryItem.PENCIL, vm.uiState.value.selectedItem)
+        vm.closePocket()
+        assertFalse(vm.uiState.value.pocketOpen)
+
+        vm.returnToTitle()
+    }
+
+    @Test
+    fun `pickup preview requires confirmation before adding item to pocket`() = runTest(testDispatcher) {
+        val soloRepo = SoloLocalGameSessionRepository()
+        val vm = GameViewModel(
+            coopRepository = FakePeerCoopRepository("unused", InMemoryCoopBackend()),
+            soloRepository = soloRepo
+        )
+
+        vm.startSoloTestSession(startWithPrologue = false)
+        advanceUntilIdle()
+
+        // Request pickup opens close-up preview without picking up yet
+        vm.requestItemPickup(InventoryItem.PENCIL)
+        assertEquals(InventoryItem.PENCIL, vm.uiState.value.pendingPickupItem)
+        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
+
+        // Dismiss leaves item in scene
+        vm.dismissPendingPickup()
+        assertNull(vm.uiState.value.pendingPickupItem)
+        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
+
+        // Confirm adds item into the pocket
+        vm.requestItemPickup(InventoryItem.PENCIL)
+        vm.confirmPendingPickup()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.pendingPickupItem)
+        assertTrue(vm.uiState.value.room!!.pencilPickedUp)
+        assertTrue(InventoryItem.PENCIL in vm.uiState.value.room!!.inspectorInventory())
+
+        // Pocket toggle & item equipping
+        vm.togglePocket()
+        assertTrue(vm.uiState.value.pocketOpen)
+        vm.selectInventoryItem(InventoryItem.PENCIL)
+        assertEquals(InventoryItem.PENCIL, vm.uiState.value.selectedItem)
+        vm.closePocket()
+        assertFalse(vm.uiState.value.pocketOpen)
+
         vm.returnToTitle()
     }
 
