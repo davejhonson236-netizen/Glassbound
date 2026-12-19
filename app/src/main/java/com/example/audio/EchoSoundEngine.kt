@@ -29,6 +29,7 @@ object EchoSoundEngine {
     // =========================================================================
 
     suspend fun playDialClick(pulses: Int = 1) = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
         val count = pulses.coerceIn(1, 10)
         val pulseMs = 55
         val totalSamples = (MONO_RATE * (count * pulseMs + 60) / 1000)
@@ -50,6 +51,7 @@ object EchoSoundEngine {
     }
 
     suspend fun playGhostEcho5Seconds() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
         val durationSec = 4.6
         val totalSamples = (MONO_RATE * durationSec).toInt()
         val buffer = ShortArray(totalSamples)
@@ -82,6 +84,7 @@ object EchoSoundEngine {
     }
 
     suspend fun playClockChime() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
         val durationSec = 2.4
         val totalSamples = (MONO_RATE * durationSec).toInt()
         val buffer = ShortArray(totalSamples)
@@ -102,6 +105,7 @@ object EchoSoundEngine {
     }
 
     suspend fun playMirrorResonance() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
         val durationSec = 1.2
         val totalSamples = (MONO_RATE * durationSec).toInt()
         val buffer = ShortArray(totalSamples)
@@ -117,6 +121,7 @@ object EchoSoundEngine {
     }
 
     suspend fun playUnlockLatch() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
         val durationSec = 0.45
         val totalSamples = (MONO_RATE * durationSec).toInt()
         val buffer = ShortArray(totalSamples)
@@ -133,6 +138,223 @@ object EchoSoundEngine {
             buffer[i] = clampToShort(acc * 13000.0)
         }
         playMonoBuffer(buffer)
+    }
+
+    /** Soft band-passed graphite-on-parchment stroke for guestbook rubbing. */
+    suspend fun playPencilShadePulse() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = 0.095
+        val n = (MONO_RATE * dur).toInt()
+        val buffer = ShortArray(n)
+        val rng = Random(System.nanoTime())
+        val bp = BiquadFilter.bandPass(MONO_RATE, 2650.0, 1.3)
+        for (i in 0 until n) {
+            val t = i.toDouble() / MONO_RATE
+            val env = sin(PI * (t / dur).coerceIn(0.0, 1.0))
+            val grain = bp.process(rng.nextDouble(-1.0, 1.0)) * (0.7 + 0.3 * sin(2.0 * PI * 48.0 * t))
+            buffer[i] = clampToShort(grain * env * 7200.0)
+        }
+        playMonoBuffer(buffer)
+    }
+
+    /** Pure silver Tuning Fork harmonic ring (528 Hz + overtones). Short ping when tuning, lush stereo bell on lock. */
+    suspend fun playTuningForkHarmonic(locked: Boolean) = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        if (!locked) {
+            val dur = 0.28
+            val n = (MONO_RATE * dur).toInt()
+            val buffer = ShortArray(n)
+            for (i in 0 until n) {
+                val t = i.toDouble() / MONO_RATE
+                val env = (t / 0.012).coerceIn(0.0, 1.0) * exp(-t * 9.5)
+                val tone = sin(2.0 * PI * 528.0 * t) * 0.65 +
+                    sin(2.0 * PI * 1056.0 * t) * 0.25 +
+                    sin(2.0 * PI * 1584.0 * t) * 0.10
+                buffer[i] = clampToShort(tone * env * 9500.0)
+            }
+            playMonoBuffer(buffer)
+        } else {
+            val dur = 1.35
+            val n = (SAMPLE_RATE * dur).toInt()
+            val left = DoubleArray(n)
+            val right = DoubleArray(n)
+            for (i in 0 until n) {
+                val t = i.toDouble() / SAMPLE_RATE
+                val env = (t / 0.015).coerceIn(0.0, 1.0) * exp(-t * 2.4)
+                val shimmer = 0.88 + 0.12 * sin(2.0 * PI * 5.2 * t)
+                val sL = (sin(2.0 * PI * 528.0 * t) * 0.55 +
+                    sin(2.0 * PI * 1056.0 * t) * 0.25 +
+                    sin(2.0 * PI * 792.0 * t) * 0.20) * shimmer
+                val sR = (sin(2.0 * PI * 529.2 * t) * 0.55 +
+                    sin(2.0 * PI * 1054.5 * t) * 0.25 +
+                    sin(2.0 * PI * 793.4 * t) * 0.20) * shimmer
+                left[i] = sL * env
+                right[i] = sR * env
+            }
+            applyHallReverb(left, right, wet = 0.42)
+            playStereoBuffers(left, right, gain = 0.82)
+        }
+    }
+
+    /** Crisp crystalline frost melt + candle warmth crackle for Mirror frost wipe. */
+    suspend fun playFrostMeltCrackle() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = 0.19
+        val n = (MONO_RATE * dur).toInt()
+        val buffer = ShortArray(n)
+        val rng = Random(System.nanoTime())
+        val hpIce = BiquadFilter.highPass(MONO_RATE, 3200.0, 1.1)
+        for (i in 0 until n) {
+            val t = i.toDouble() / MONO_RATE
+            val env = sin(PI * (t / dur).coerceIn(0.0, 1.0))
+            val sparkle = if (rng.nextDouble() > 0.82) 1.5 else 0.45
+            val ice = hpIce.process(rng.nextDouble(-1.0, 1.0)) * sparkle
+            val chime = sin(2.0 * PI * 2860.0 * t) * exp(-t * 18.0) * 0.35
+            buffer[i] = clampToShort((ice * 0.65 + chime) * env * 11500.0)
+        }
+        playMonoBuffer(buffer)
+    }
+
+    /** Brass ratchet clunk for Echo Clock gears; plays a resonant brass detent chime when aligned to 12. */
+    suspend fun playClockGearClunk(aligned: Boolean) = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = if (aligned) 0.42 else 0.16
+        val n = (MONO_RATE * dur).toInt()
+        val buffer = ShortArray(n)
+        val rng = Random(44201)
+        for (i in 0 until n) {
+            val t = i.toDouble() / MONO_RATE
+            val clunkEnv = exp(-t * 36.0)
+            var sample = (sin(2.0 * PI * 290.0 * t) * 0.55 +
+                sin(2.0 * PI * 740.0 * t) * 0.30 +
+                rng.nextDouble(-0.35, 0.35)) * clunkEnv
+            if (aligned && t > 0.03) {
+                val dt = t - 0.03
+                val chimeEnv = exp(-dt * 7.5)
+                sample += (sin(2.0 * PI * 659.25 * dt) * 0.50 + sin(2.0 * PI * 987.77 * dt) * 0.32) * chimeEnv
+            }
+            buffer[i] = clampToShort(sample * 13500.0)
+        }
+        playMonoBuffer(buffer)
+    }
+
+    /** Fireplace ember hiss; flares into a bright warm resonant chord when calibrated to target height. */
+    suspend fun playEmberSizzle(calibrated: Boolean) = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = if (calibrated) 0.52 else 0.15
+        val n = (MONO_RATE * dur).toInt()
+        val buffer = ShortArray(n)
+        val rng = Random(System.nanoTime())
+        val bpFire = BiquadFilter.bandPass(MONO_RATE, 1550.0, 0.9)
+        for (i in 0 until n) {
+            val t = i.toDouble() / MONO_RATE
+            val hissEnv = sin(PI * (t / 0.15).coerceIn(0.0, 1.0))
+            var sample = bpFire.process(rng.nextDouble(-1.0, 1.0)) * hissEnv * 0.65
+            if (calibrated) {
+                val flareEnv = (t / 0.025).coerceIn(0.0, 1.0) * exp(-t * 4.8)
+                sample += (sin(2.0 * PI * 392.0 * t) * 0.42 +
+                    sin(2.0 * PI * 493.88 * t) * 0.30 +
+                    sin(2.0 * PI * 587.33 * t) * 0.25) * flareEnv
+            }
+            buffer[i] = clampToShort(sample * 12500.0)
+        }
+        playMonoBuffer(buffer)
+    }
+
+    /** Heavy iron Study Key turn + massive deadbolt slam + slow atmospheric oak Study Door creak (Chapter I finale). */
+    suspend fun playHeavyStudyDoorUnlock() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = 1.95
+        val n = (SAMPLE_RATE * dur).toInt()
+        val left = DoubleArray(n)
+        val right = DoubleArray(n)
+        val rng = Random(44301)
+        val lpThud = BiquadFilter.lowPass(SAMPLE_RATE, 210.0, 0.85)
+        val bpCreak = BiquadFilter.bandPass(SAMPLE_RATE, 540.0, 3.2)
+        var creakPhase = 0.0
+
+        for (i in 0 until n) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val w = rng.nextDouble(-1.0, 1.0)
+            var l = 0.0
+            var r = 0.0
+
+            // 1. Iron key insertion & metallic turn (0.04s .. 0.34s)
+            val dtKey = t - 0.04
+            if (dtKey in 0.0..0.28) {
+                val env = exp(-dtKey * 16.0)
+                val clink = (sin(2.0 * PI * 1240.0 * dtKey) * 0.45 +
+                    sin(2.0 * PI * 2180.0 * dtKey) * 0.32 + w * 0.22) * env * 0.72
+                l += clink * 0.95
+                r += clink * 0.80
+            }
+
+            // 2. Massive wrought-iron deadbolt throw (0.36s .. 0.72s)
+            val dtBolt = t - 0.36
+            if (dtBolt in 0.0..0.38) {
+                val env = exp(-dtBolt * 10.5)
+                val slam = (sin(2.0 * PI * (94.0 * exp(-dtBolt * 7.5) + 36.0) * dtBolt) * 1.15 +
+                    lpThud.process(w) * 0.90 +
+                    sin(2.0 * PI * 510.0 * dtBolt) * exp(-dtBolt * 28.0) * 0.42) * env
+                l += slam
+                r += slam * 0.96
+            }
+
+            // 3. Slow Gothic oak Study Door hinge creak (0.68s .. 1.65s) + warm victory brass pad
+            val dtCreak = t - 0.68
+            if (dtCreak in 0.0..0.98) {
+                val p = dtCreak / 0.98
+                val cEnv = sin(PI * p) * (0.62 + 0.38 * sin(2.0 * PI * 11.5 * dtCreak))
+                val cFreq = 185.0 + 145.0 * p + 28.0 * sin(2.0 * PI * 6.0 * dtCreak)
+                creakPhase += 2.0 * PI * cFreq / SAMPLE_RATE
+                val rawCreak = sin(creakPhase) * 0.45 + sin(creakPhase * 2.02) * 0.28 + bpCreak.process(w) * 0.35
+                val creak = rawCreak * cEnv * 0.48
+                l += creak * (1.0 - p * 0.35)
+                r += creak * (0.65 + p * 0.35)
+            }
+
+            // 4. Warm mysterious resolution chord blooming as the door swings open (0.82s .. 1.95s)
+            val dtChord = t - 0.82
+            if (dtChord > 0.0) {
+                val cEnv = (dtChord / 0.35).coerceIn(0.0, 1.0) * ((dur - t) / 0.55).coerceIn(0.0, 1.0)
+                val padL = sin(2.0 * PI * 146.83 * t) * 0.26 +
+                    sin(2.0 * PI * 220.00 * t) * 0.20 +
+                    sin(2.0 * PI * 329.63 * t) * 0.16 +
+                    sin(2.0 * PI * 440.00 * t) * 0.10
+                val padR = sin(2.0 * PI * 146.50 * t) * 0.26 +
+                    sin(2.0 * PI * 220.40 * t) * 0.20 +
+                    sin(2.0 * PI * 329.10 * t) * 0.16 +
+                    sin(2.0 * PI * 440.80 * t) * 0.10
+                l += padL * cEnv * 0.65
+                r += padR * cEnv * 0.65
+            }
+
+            left[i] = l
+            right[i] = r
+        }
+        applyHallReverb(left, right, wet = 0.46)
+        playStereoBuffers(left, right, gain = 0.94)
+    }
+
+    /** Soft low-pass distant storm thunder roll complementing lightning flashes in the Foyer. */
+    suspend fun playDistantThunder() = withContext(Dispatchers.IO) {
+        if (!soundEnabled) return@withContext
+        val dur = 2.15
+        val n = (SAMPLE_RATE * dur).toInt()
+        val left = DoubleArray(n)
+        val right = DoubleArray(n)
+        val rng = Random(System.nanoTime())
+        val lpL = BiquadFilter.lowPass(SAMPLE_RATE, 95.0, 0.72)
+        val lpR = BiquadFilter.lowPass(SAMPLE_RATE, 88.0, 0.72)
+        for (i in 0 until n) {
+            val t = i.toDouble() / SAMPLE_RATE
+            val swell = (t / 0.32).coerceIn(0.0, 1.0) * exp(-t * 1.15)
+            val roll = 0.65 + 0.35 * sin(2.0 * PI * 1.8 * t + 0.4)
+            left[i] = lpL.process(rng.nextDouble(-1.0, 1.0)) * swell * roll * 2.2
+            right[i] = lpR.process(rng.nextDouble(-1.0, 1.0)) * swell * roll * 2.0
+        }
+        applyHallReverb(left, right, wet = 0.40)
+        playStereoBuffers(left, right, gain = 0.42)
     }
 
     // =========================================================================

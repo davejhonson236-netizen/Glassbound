@@ -309,6 +309,66 @@ fun InventoryItemArt(
                 drawLine(ComicInk, Offset(w * 0.80f, h * 0.50f), Offset(w * 0.80f, h * 0.74f), strokeWidth = sw * 1.3f)
                 drawLine(ComicInk, Offset(w * 0.88f, h * 0.50f), Offset(w * 0.88f, h * 0.68f), strokeWidth = sw * 1.3f)
             }
+
+            InventoryItem.TUNING_FORK -> {
+                val silver = Color(0xFFD7E6EE)
+                // Handle stem
+                drawLine(EchoCyan, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.88f), strokeWidth = sw * 1.8f, cap = StrokeCap.Round)
+                drawLine(silver, Offset(w * 0.50f, h * 0.56f), Offset(w * 0.50f, h * 0.88f), strokeWidth = sw * 0.9f, cap = StrokeCap.Round)
+                drawCircle(silver, radius = w * 0.09f, center = Offset(w * 0.50f, h * 0.88f))
+                // U-tines
+                val u = Path().apply {
+                    moveTo(w * 0.30f, h * 0.16f)
+                    lineTo(w * 0.30f, h * 0.44f)
+                    quadraticTo(w * 0.30f, h * 0.60f, w * 0.50f, h * 0.60f)
+                    quadraticTo(w * 0.70f, h * 0.60f, w * 0.70f, h * 0.44f)
+                    lineTo(w * 0.70f, h * 0.16f)
+                }
+                drawPath(u, EchoCyan, style = Stroke(sw * 1.8f, cap = StrokeCap.Round))
+                drawPath(u, silver, style = Stroke(sw * 0.9f, cap = StrokeCap.Round))
+            }
+
+            InventoryItem.MEMORY_CANDLE -> {
+                // Blue flame
+                val flame = Path().apply {
+                    moveTo(w * 0.50f, h * 0.08f)
+                    quadraticTo(w * 0.66f, h * 0.24f, w * 0.50f, h * 0.34f)
+                    quadraticTo(w * 0.34f, h * 0.24f, w * 0.50f, h * 0.08f)
+                    close()
+                }
+                drawPath(flame, EchoCyan)
+                drawCircle(Color.White, radius = w * 0.05f, center = Offset(w * 0.50f, h * 0.23f))
+                // Candle wax body
+                drawRoundRect(
+                    color = RealParchment,
+                    topLeft = Offset(w * 0.34f, h * 0.36f),
+                    size = Size(w * 0.32f, h * 0.54f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = ComicInk,
+                    topLeft = Offset(w * 0.34f, h * 0.36f),
+                    size = Size(w * 0.32f, h * 0.54f),
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = Stroke(sw)
+                )
+                drawLine(EchoCyan, Offset(w * 0.34f, h * 0.56f), Offset(w * 0.66f, h * 0.62f), strokeWidth = sw * 0.9f)
+            }
+
+            InventoryItem.MIRROR_SHARD -> {
+                val shard = Path().apply {
+                    moveTo(w * 0.46f, h * 0.12f)
+                    lineTo(w * 0.80f, h * 0.36f)
+                    lineTo(w * 0.68f, h * 0.86f)
+                    lineTo(w * 0.24f, h * 0.72f)
+                    lineTo(w * 0.28f, h * 0.30f)
+                    close()
+                }
+                drawPath(shard, Color(0xFF1A3A47))
+                drawPath(shard, EchoCyan, style = Stroke(sw * 1.2f, join = StrokeJoin.Round))
+                drawLine(Color.White.copy(alpha = 0.7f), Offset(w * 0.36f, h * 0.30f), Offset(w * 0.64f, h * 0.58f), strokeWidth = sw * 0.9f, cap = StrokeCap.Round)
+                drawCircle(EchoCrimson, radius = w * 0.08f, center = Offset(w * 0.58f, h * 0.68f))
+            }
         }
     }
 }
@@ -317,22 +377,24 @@ fun InventoryItemArt(
 fun HeightGlyphCanvas(
     activeLevel: Int, // 1 = top, 5 = bottom
     modifier: Modifier = Modifier,
-    glowColor: Color = EchoCrimson
+    glowColor: Color = EchoCrimson,
+    isCalibrated: Boolean = true
 ) {
+    val activeAccent = if (isCalibrated) glowColor else EchoCyan
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val cx = w / 2f
         // Vertical spine
         drawLine(
-            color = glowColor.copy(alpha = 0.45f),
+            color = activeAccent.copy(alpha = if (isCalibrated) 0.45f else 0.25f),
             start = Offset(cx, h * 0.10f),
             end = Offset(cx, h * 0.90f),
             strokeWidth = 6f,
             cap = StrokeCap.Round
         )
         drawLine(
-            color = glowColor,
+            color = activeAccent,
             start = Offset(cx, h * 0.10f),
             end = Offset(cx, h * 0.90f),
             strokeWidth = 2.6f,
@@ -343,21 +405,30 @@ fun HeightGlyphCanvas(
             val isTarget = level == activeLevel
             val halfW = if (isTarget) w * 0.38f else w * 0.16f
             if (isTarget) {
-                // Glowing occult diamond & bar
-                drawLine(
-                    color = glowColor.copy(alpha = 0.35f),
-                    start = Offset(cx - halfW - 6f, y),
-                    end = Offset(cx + halfW + 6f, y),
-                    strokeWidth = 14f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color.White,
-                    start = Offset(cx - halfW, y),
-                    end = Offset(cx + halfW, y),
-                    strokeWidth = 4.5f,
-                    cap = StrokeCap.Round
-                )
+                if (isCalibrated) {
+                    drawLine(
+                        color = activeAccent.copy(alpha = 0.38f),
+                        start = Offset(cx - halfW - 6f, y),
+                        end = Offset(cx + halfW + 6f, y),
+                        strokeWidth = 14f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(cx - halfW, y),
+                        end = Offset(cx + halfW, y),
+                        strokeWidth = 4.5f,
+                        cap = StrokeCap.Round
+                    )
+                } else {
+                    drawLine(
+                        color = EchoCyan.copy(alpha = 0.65f),
+                        start = Offset(cx - halfW, y),
+                        end = Offset(cx + halfW, y),
+                        strokeWidth = 3f,
+                        cap = StrokeCap.Round
+                    )
+                }
                 val diamond = Path().apply {
                     moveTo(cx, y - 10f)
                     lineTo(cx + 10f, y)
@@ -365,11 +436,15 @@ fun HeightGlyphCanvas(
                     lineTo(cx - 10f, y)
                     close()
                 }
-                drawPath(diamond, glowColor)
-                drawPath(diamond, Color.White, style = Stroke(2f))
+                drawPath(diamond, activeAccent)
+                drawPath(
+                    diamond,
+                    if (isCalibrated) Color.White else EchoCyan.copy(alpha = 0.6f),
+                    style = Stroke(2f)
+                )
             } else {
                 drawLine(
-                    color = glowColor.copy(alpha = 0.5f),
+                    color = activeAccent.copy(alpha = 0.45f),
                     start = Offset(cx - halfW, y),
                     end = Offset(cx + halfW, y),
                     strokeWidth = 2.4f,

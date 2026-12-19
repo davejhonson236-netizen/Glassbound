@@ -31,18 +31,24 @@ function makeInitialRoom(hostUid, role, ts) {
     memberUids: [hostUid],
     pencilPickedUp: false,
     guestbookRubbed: false,
+    tuningForkPickedUp: false,
+    deskGhostTuned: false,
     ghostAudioPlayed: false,
     phoneSolved: false,
     newspaperPickedUp: false,
+    memoryCandlePickedUp: false,
     inspectorAtMirror: false,
     mediumAtMirror: false,
     newspaperHeldToMirror: false,
+    mirrorFrostCleared: false,
+    mirrorShardPickedUp: false,
     mirrorSynced: false,
     trunkUnlocked: false,
     brassKeyPickedUp: false,
     handkerchiefPickedUp: false,
     frontDoorInspected: false,
     clockUnlocked: false,
+    clockGearsAligned: false,
     doorGhostTriggered: false,
     fireplaceGlyphsRevealed: false,
     clockWeightLeft: 3,
@@ -132,12 +138,23 @@ test("Host creates room, partner joins by code, intruder is blocked once ACTIVE"
     })
   );
 
-  // Members can update puzzle state
+  // Members can update puzzle state (Inspector + Medium Echo mechanics)
   await assertSucceeds(
     inspectorDb.collection("rooms").doc(ROOM_CODE).update({
       pencilPickedUp: true,
       clockWeightLeft: 5,
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    mediumDb.collection("rooms").doc(ROOM_CODE).update({
+      tuningForkPickedUp: true,
+      deskGhostTuned: true,
+      memoryCandlePickedUp: true,
+      mirrorFrostCleared: true,
+      mirrorShardPickedUp: true,
+      clockGearsAligned: true,
+      updatedAt: new Date(Date.now() - 900),
     })
   );
 

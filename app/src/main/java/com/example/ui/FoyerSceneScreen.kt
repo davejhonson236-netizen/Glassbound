@@ -47,11 +47,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -60,8 +59,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -85,6 +87,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.TactileHaptics
 import com.example.data.GameMode
 import com.example.data.GameRoom
 import com.example.data.HotspotId
@@ -95,15 +98,16 @@ import com.example.ui.theme.EchoBackground
 import com.example.ui.theme.EchoCrimson
 import com.example.ui.theme.EchoCyan
 import com.example.ui.theme.EchoSurface
-import com.example.ui.theme.EchoTextPrimary
 import com.example.ui.theme.RealAmber
 import com.example.ui.theme.RealBackground
 import com.example.ui.theme.RealSurface
 import com.example.ui.theme.RealTextPrimary
 import com.example.ui.theme.RealTextSecondary
 import com.example.ui.theme.SuccessBrass
+import com.example.viewmodel.CrossWorldPulse
 import com.example.viewmodel.GameUiState
 import com.example.viewmodel.GameViewModel
+import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -125,6 +129,7 @@ fun FoyerSceneScreen(
     viewModel: GameViewModel,
     onExitToTitle: () -> Unit
 ) {
+    val context = LocalContext.current
     val room = uiState.room
     val role = uiState.activeRole
     val isEcho = role == PlayerRole.MEDIUM
@@ -135,8 +140,13 @@ fun FoyerSceneScreen(
         uiState.hintModalOpen ||
         uiState.pauseMenuOpen ||
         uiState.pendingRewardedAdHintKey != null ||
-        room?.deductionOpen == true ||
         room?.studyDoorOpened == true
+
+    LaunchedEffect(uiState.crossWorldPulse) {
+        if (uiState.crossWorldPulse != null) {
+            TactileHaptics.resonancePulse(context)
+        }
+    }
 
     BackHandler {
         when {
@@ -147,9 +157,6 @@ fun FoyerSceneScreen(
             uiState.hintModalOpen -> viewModel.closeHintModal()
             uiState.pauseMenuOpen -> viewModel.closePauseMenu()
             uiState.activePopup != null -> viewModel.closePopup()
-            uiState.whisperPanelOpen -> viewModel.toggleWhisperPanel()
-            uiState.glyphNotebookOpen -> viewModel.toggleGlyphNotebook()
-            room?.deductionOpen == true && !room.studyDoorOpened -> viewModel.closeDeductionBoard()
             else -> viewModel.togglePauseMenu()
         }
     }
@@ -178,7 +185,7 @@ fun FoyerSceneScreen(
             .fillMaxSize()
             .background(if (isEcho) EchoBackground else RealBackground)
     ) {
-        // 1. Clean Full-Bleed 16:9 Interactive Foyer Room (Zero floating labels or clutter)
+        // 1. Clean Full-Bleed 16:9 Interactive Foyer Room (Live Atmosphere + Zero Clutter)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -189,12 +196,20 @@ fun FoyerSceneScreen(
                 InteractiveFoyerCanvas(
                     room = room,
                     role = role,
+                    crossWorldPulse = uiState.crossWorldPulse,
+                    ambientStormActive = !hasModalOpen,
+                    onThunderFlash = { viewModel.playDistantThunderSound() },
                     onHotspotClick = { id ->
+                        TactileHaptics.lightTick(context, minIntervalMs = 25L)
                         when {
                             id == HotspotId.PENCIL && !isEcho && !room.pencilPickedUp ->
                                 viewModel.requestItemPickup(InventoryItem.PENCIL)
                             id == HotspotId.NEWSPAPER && !isEcho && !room.newspaperPickedUp ->
                                 viewModel.requestItemPickup(InventoryItem.NEWSPAPER)
+                            id == HotspotId.TUNING_FORK && isEcho && !room.tuningForkPickedUp ->
+                                viewModel.requestItemPickup(InventoryItem.TUNING_FORK)
+                            id == HotspotId.MEMORY_CANDLE && isEcho && !room.memoryCandlePickedUp ->
+                                viewModel.requestItemPickup(InventoryItem.MEMORY_CANDLE)
                             else -> viewModel.openHotspot(id)
                         }
                     }
@@ -203,7 +218,7 @@ fun FoyerSceneScreen(
         }
 
         // Subtle dark veil behind open close-ups
-        if (hasModalOpen && uiState.pendingRewardedAdHintKey == null && uiState.pendingPickupItem == null && uiState.inspectedItem == null) {
+        if (hasModalOpen && uiState.pendingRewardedAdHintKey == null && uiState.pendingPickupItem == null && uiState.inspectedItem == null && room?.studyDoorOpened != true) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -223,7 +238,6 @@ fun FoyerSceneScreen(
         if (showCornerHud) {
             MinimalMenuCornerButton(
                 isEcho = isEcho,
-                hasUnreadWhisper = uiState.unreadWhisperCount > 0,
                 onClick = { viewModel.togglePauseMenu() },
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -241,7 +255,7 @@ fun FoyerSceneScreen(
             ) {
                 MinimalPocketCornerButton(
                     isEcho = isEcho,
-                    itemCount = room.inspectorInventory().size,
+                    itemCount = room.inventoryFor(role).size,
                     selectedItem = uiState.selectedItem,
                     isOpen = uiState.pocketOpen,
                     onClick = { viewModel.togglePocket() }
@@ -333,11 +347,12 @@ fun FoyerSceneScreen(
             }
         }
 
-        // 6. Top-Right Expandable Pocket Drawer (next to Hint)
+        // 6. Top-Right Expandable Inventory Drawer (next to Hint)
         if (room != null && uiState.pocketOpen && !room.studyDoorOpened) {
             PocketDrawerOverlay(
                 isEcho = isEcho,
-                items = room.inspectorInventory(),
+                items = room.inventoryFor(role),
+                sharedEvidence = if (isEcho) room.sharedReadOnlyCluesForMedium() else emptyList(),
                 selectedItem = uiState.selectedItem,
                 isPuzzleOpen = uiState.activePopup != null,
                 onEquipItem = { item -> viewModel.selectInventoryItem(item) },
@@ -363,58 +378,25 @@ fun FoyerSceneScreen(
             )
         }
 
-        // 8. Discreet Pause / Tools Menu (accessed from top-left ≡)
+        // 9. Discreet Pause Menu (accessed from top-left ≡)
         if (room != null && uiState.pauseMenuOpen) {
             FoyerPauseMenuOverlay(
                 uiState = uiState,
                 room = room,
                 onClose = { viewModel.closePauseMenu() },
                 onSwitchSoloRole = { viewModel.switchSoloRole() },
-                onToggleWhisper = { viewModel.toggleWhisperPanel() },
-                onToggleGlyphNotebook = { viewModel.toggleGlyphNotebook() },
-                onOpenDeduction = { viewModel.openDeductionBoard() },
-                onCopyRoomCode = { viewModel.showBanner("Код $it скопирован") },
+                onToggleSound = { viewModel.toggleSoundEffects() },
+                onCopyRoomCode = { viewModel.showBanner("Сид $it скопирован") },
                 onExitToTitle = onExitToTitle
             )
         }
 
-        // 9. Side Overlays: Glyph Notebook (Medium) & Mirror Whisper Chat (Both)
-        if (room != null && uiState.glyphNotebookOpen && isEcho) {
-            GlyphNotebookOverlay(
-                room = room,
-                onUpdateNote = { idx, text -> viewModel.updateGlyphNote(idx, text) },
-                onClose = { viewModel.toggleGlyphNotebook() }
+        // 10. Illustrated Chapter I Finale (triggered directly when Study Door is unlocked)
+        if (room != null && room.studyDoorOpened) {
+            LevelCompleteOverlay(
+                onRestartSolo = { viewModel.startSoloTestSession(startWithPrologue = false) },
+                onReturnToTitle = onExitToTitle
             )
-        }
-
-        if (room != null && uiState.whisperPanelOpen) {
-            MirrorWhisperOverlay(
-                role = role,
-                whispers = uiState.whispers,
-                onSendWhisper = { text, sym -> viewModel.sendWhisper(text, sym) },
-                onClose = { viewModel.toggleWhisperPanel() }
-            )
-        }
-
-        // 10. Shared Deduction Board & Level 1 Complete
-        if (room != null && (room.deductionOpen || room.studyDoorOpened)) {
-            if (room.studyDoorOpened) {
-                LevelCompleteOverlay(
-                    onRestartSolo = { viewModel.startSoloTestSession(startWithPrologue = false) },
-                    onReturnToTitle = onExitToTitle
-                )
-            } else {
-                DeductionBoardOverlay(
-                    room = room,
-                    role = role,
-                    isSolo = uiState.gameMode == GameMode.SOLO_TEST,
-                    feedback = uiState.deductionFeedback,
-                    onPickSuspect = { viewModel.pickDeductionSuspect(it) },
-                    onPickItem = { viewModel.pickDeductionItem(it) },
-                    onConfirm = { viewModel.confirmDeduction() },
-                    onClose = { viewModel.closeDeductionBoard() }
-                )
-            }
         }
 
         // 11. Rewarded-Ad Hint Modal (Top-Right Hint Button)
@@ -442,7 +424,6 @@ fun FoyerSceneScreen(
 @Composable
 private fun MinimalMenuCornerButton(
     isEcho: Boolean,
-    hasUnreadWhisper: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -466,16 +447,6 @@ private fun MinimalMenuCornerButton(
             tint = RealTextPrimary.copy(alpha = 0.88f),
             modifier = Modifier.size(22.dp)
         )
-        if (hasUnreadWhisper) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(EchoCrimson)
-            )
-        }
     }
 }
 
@@ -485,9 +456,7 @@ private fun FoyerPauseMenuOverlay(
     room: GameRoom,
     onClose: () -> Unit,
     onSwitchSoloRole: () -> Unit,
-    onToggleWhisper: () -> Unit,
-    onToggleGlyphNotebook: () -> Unit,
-    onOpenDeduction: () -> Unit,
+    onToggleSound: () -> Unit,
     onCopyRoomCode: (String) -> Unit,
     onExitToTitle: () -> Unit
 ) {
@@ -593,33 +562,11 @@ private fun FoyerPauseMenuOverlay(
                 }
 
                 PauseMenuActionRow(
-                    icon = Icons.Default.ChatBubble,
-                    label = if (uiState.unreadWhisperCount > 0) {
-                        "Шёпот через зеркало (${uiState.unreadWhisperCount})"
-                    } else {
-                        "Шёпот через зеркало"
-                    },
-                    accent = EchoCyan,
-                    tag = "hud_whisper_button",
-                    onClick = onToggleWhisper
-                )
-
-                if (isEcho) {
-                    PauseMenuActionRow(
-                        icon = Icons.Default.EditNote,
-                        label = "Блокнот глифов",
-                        accent = EchoCyan,
-                        tag = "medium_glyph_notebook_button",
-                        onClick = onToggleGlyphNotebook
-                    )
-                }
-
-                PauseMenuActionRow(
-                    icon = Icons.AutoMirrored.Filled.MenuBook,
-                    label = "Доска дедукции",
-                    accent = RealAmber,
-                    tag = "hud_deduction_button",
-                    onClick = onOpenDeduction
+                    icon = if (uiState.soundEffectsEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    label = if (uiState.soundEffectsEnabled) "Звук эффектов: Вкл" else "Звук эффектов: Выкл",
+                    accent = accent,
+                    tag = "hud_sound_toggle_button",
+                    onClick = onToggleSound
                 )
 
                 PauseMenuActionRow(
@@ -672,6 +619,9 @@ private fun PauseMenuActionRow(
 private fun InteractiveFoyerCanvas(
     room: GameRoom,
     role: PlayerRole,
+    crossWorldPulse: CrossWorldPulse?,
+    ambientStormActive: Boolean,
+    onThunderFlash: () -> Unit,
     onHotspotClick: (HotspotId) -> Unit
 ) {
     val isEcho = role == PlayerRole.MEDIUM
@@ -694,13 +644,59 @@ private fun InteractiveFoyerCanvas(
         ),
         label = "echo_pulse"
     )
+    val atmosphereDrift by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(16000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "foyer_atmosphere_drift"
+    )
+    val partnerRipplePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "cross_world_ripple"
+    )
+    var lightningAlpha by remember { mutableFloatStateOf(0f) }
+
+    // Subtle periodic distant storm lightning flash across the Real World Foyer
+    LaunchedEffect(isEcho, ambientStormActive) {
+        lightningAlpha = 0f
+        if (isEcho || !ambientStormActive) return@LaunchedEffect
+        while (true) {
+            delay(19_500L)
+            lightningAlpha = 0.24f
+            delay(85L)
+            lightningAlpha = 0.05f
+            delay(70L)
+            lightningAlpha = 0.17f
+            onThunderFlash()
+            delay(110L)
+            lightningAlpha = 0f
+        }
+    }
+
     val paintingShiftFrac by animateFloatAsState(
         targetValue = if (room.paintingShifted) 0.055f else 0f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 220f),
         label = "painting_shift"
     )
 
-    val hotspots = remember(role, room.clockUnlocked, room.fireplaceGlyphsRevealed, room.pencilPickedUp, room.newspaperPickedUp) {
+    val hotspots = remember(
+        role,
+        room.clockUnlocked,
+        room.clockGearsAligned,
+        room.fireplaceGlyphsRevealed,
+        room.pencilPickedUp,
+        room.newspaperPickedUp,
+        room.tuningForkPickedUp,
+        room.memoryCandlePickedUp
+    ) {
         if (!isEcho) {
             buildList {
                 if (!room.pencilPickedUp) {
@@ -720,14 +716,20 @@ private fun InteractiveFoyerCanvas(
             }
         } else {
             buildList {
+                if (!room.tuningForkPickedUp) {
+                    add(SceneHotspot(HotspotId.TUNING_FORK, "Камертон Эха", 0.03f, 0.69f, 0.085f, 0.10f, "hotspot_tuning_fork"))
+                }
                 add(SceneHotspot(HotspotId.DESK_GHOST, "Призрак у стола", 0.19f, 0.37f, 0.12f, 0.36f, "hotspot_desk_ghost"))
                 add(SceneHotspot(HotspotId.ROTARY_PHONE, "Телефон", 0.10f, 0.52f, 0.10f, 0.14f, "hotspot_phone_echo"))
-                if (room.clockUnlocked) {
+                if (room.clockUnlocked && room.clockGearsAligned) {
                     add(SceneHotspot(HotspotId.DOOR_GHOST, "Призрак у двери", 0.31f, 0.25f, 0.16f, 0.44f, "hotspot_door_ghost"))
                 }
                 add(SceneHotspot(HotspotId.MIRROR, "Зеркало", 0.51f, 0.24f, 0.13f, 0.48f, "hotspot_mirror_echo"))
                 add(SceneHotspot(HotspotId.GRANDFATHER_CLOCK, "Часы", 0.65f, 0.17f, 0.10f, 0.56f, "hotspot_clock_echo"))
                 add(SceneHotspot(HotspotId.FIREPLACE_GLYPHS, "Камин", 0.76f, 0.38f, 0.17f, 0.34f, "hotspot_fireplace_glyphs"))
+                if (!room.memoryCandlePickedUp) {
+                    add(SceneHotspot(HotspotId.MEMORY_CANDLE, "Свеча памяти", 0.83f, 0.69f, 0.14f, 0.16f, "hotspot_memory_candle"))
+                }
             }
         }
     }
@@ -819,40 +821,116 @@ private fun InteractiveFoyerCanvas(
                         )
                     }
                 } else {
-                    // Spinning clock hands in Echo World
+                    // Diegetic Echo props (Tuning Fork on left desk, Memory Candle on right armchair)
+                    if (!room.tuningForkPickedUp) {
+                        val fx = w * 0.072f
+                        val fy = h * 0.745f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(EchoCyan.copy(alpha = 0.26f * pulseAlpha), Color.Transparent),
+                                center = Offset(fx, fy),
+                                radius = w * 0.032f
+                            ),
+                            radius = w * 0.032f,
+                            center = Offset(fx, fy)
+                        )
+                        drawLine(
+                            color = EchoCyan,
+                            start = Offset(fx, fy),
+                            end = Offset(fx, fy + h * 0.025f),
+                            strokeWidth = 3f,
+                            cap = StrokeCap.Round
+                        )
+                        val forkU = Path().apply {
+                            moveTo(fx - w * 0.008f, fy - h * 0.024f)
+                            lineTo(fx - w * 0.008f, fy - h * 0.004f)
+                            quadraticTo(fx, fy + h * 0.004f, fx + w * 0.008f, fy - h * 0.004f)
+                            lineTo(fx + w * 0.008f, fy - h * 0.024f)
+                        }
+                        drawPath(forkU, EchoCyan, style = Stroke(2.6f, cap = StrokeCap.Round))
+                    }
+
+                    if (!room.memoryCandlePickedUp) {
+                        val cx = w * 0.895f
+                        val cy = h * 0.765f
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(EchoCyan.copy(alpha = 0.30f * pulseAlpha), Color.Transparent),
+                                center = Offset(cx, cy - h * 0.02f),
+                                radius = w * 0.042f
+                            ),
+                            radius = w * 0.042f,
+                            center = Offset(cx, cy - h * 0.02f)
+                        )
+                        drawRoundRect(
+                            color = Color(0xFFE5DCC8),
+                            topLeft = Offset(cx - w * 0.007f, cy - h * 0.006f),
+                            size = Size(w * 0.014f, h * 0.040f),
+                            cornerRadius = CornerRadius(3f, 3f)
+                        )
+                        drawCircle(
+                            color = EchoCyan,
+                            radius = w * 0.0055f,
+                            center = Offset(cx, cy - h * 0.016f)
+                        )
+                    }
+
+                    // Echo clock face: spinning chaotically until Mirror Shard + Clock Gears align at 00:00
                     val clockCx = w * 0.694f
                     val clockCy = h * 0.308f
                     val rad = w * 0.017f
-                    val angle1 = clockSpinAngle * (PI / 180.0)
-                    val angle2 = (-clockSpinAngle * 1.9) * (PI / 180.0)
-                    drawCircle(
-                        color = EchoCyan.copy(alpha = 0.22f * pulseAlpha),
-                        radius = rad * 1.6f,
-                        center = Offset(clockCx, clockCy)
-                    )
-                    drawLine(
-                        color = EchoCyan,
-                        start = Offset(clockCx, clockCy),
-                        end = Offset(
-                            clockCx + (cos(angle1) * rad).toFloat(),
-                            clockCy + (sin(angle1) * rad).toFloat()
-                        ),
-                        strokeWidth = 3.2f,
-                        cap = StrokeCap.Round
-                    )
-                    drawLine(
-                        color = EchoCrimson,
-                        start = Offset(clockCx, clockCy),
-                        end = Offset(
-                            clockCx + (cos(angle2) * rad * 0.78f).toFloat(),
-                            clockCy + (sin(angle2) * rad * 0.78f).toFloat()
-                        ),
-                        strokeWidth = 2.8f,
-                        cap = StrokeCap.Round
-                    )
+                    if (room.clockGearsAligned) {
+                        drawCircle(
+                            color = SuccessBrass.copy(alpha = 0.25f * pulseAlpha),
+                            radius = rad * 1.6f,
+                            center = Offset(clockCx, clockCy)
+                        )
+                        drawLine(
+                            color = EchoCyan,
+                            start = Offset(clockCx, clockCy),
+                            end = Offset(clockCx, clockCy - rad),
+                            strokeWidth = 3.2f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = SuccessBrass,
+                            start = Offset(clockCx, clockCy),
+                            end = Offset(clockCx, clockCy - rad * 0.74f),
+                            strokeWidth = 3.2f,
+                            cap = StrokeCap.Round
+                        )
+                    } else {
+                        val angle1 = clockSpinAngle * (PI / 180.0)
+                        val angle2 = (-clockSpinAngle * 1.9) * (PI / 180.0)
+                        drawCircle(
+                            color = EchoCyan.copy(alpha = 0.22f * pulseAlpha),
+                            radius = rad * 1.6f,
+                            center = Offset(clockCx, clockCy)
+                        )
+                        drawLine(
+                            color = EchoCyan,
+                            start = Offset(clockCx, clockCy),
+                            end = Offset(
+                                clockCx + (cos(angle1) * rad).toFloat(),
+                                clockCy + (sin(angle1) * rad).toFloat()
+                            ),
+                            strokeWidth = 3.2f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = EchoCrimson,
+                            start = Offset(clockCx, clockCy),
+                            end = Offset(
+                                clockCx + (cos(angle2) * rad * 0.78f).toFloat(),
+                                clockCy + (sin(angle2) * rad * 0.78f).toFloat()
+                            ),
+                            strokeWidth = 2.8f,
+                            cap = StrokeCap.Round
+                        )
+                    }
 
-                    // Door Ghost silhouette pointing toward fireplace once clock is unlocked
-                    if (room.clockUnlocked) {
+                    // Door Ghost silhouette pointing toward fireplace once clock is unlocked AND Echo gears aligned
+                    if (room.clockUnlocked && room.clockGearsAligned) {
                         val gx = w * 0.385f
                         val gy = h * 0.45f
                         val ghostPath = Path().apply {
@@ -892,6 +970,96 @@ private fun InteractiveFoyerCanvas(
                             ),
                             radius = w * 0.09f,
                             center = glowCenter
+                        )
+                    }
+                }
+
+                // Live Atmospheric FX Layer (Dust motes & hearth breathing in Real World; rising spectral embers in Echo)
+                if (!isEcho) {
+                    // Warm breathing fireplace hearth glow on right side
+                    val hearthCenter = Offset(w * 0.84f, h * 0.58f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(RealAmber.copy(alpha = 0.13f * pulseAlpha), Color.Transparent),
+                            center = hearthCenter,
+                            radius = w * 0.22f
+                        ),
+                        radius = w * 0.22f,
+                        center = hearthCenter
+                    )
+                    // 18 gently drifting warm golden dust motes
+                    for (i in 0 until 18) {
+                        val baseX = ((i * 59 + 13) % 100) / 100f
+                        val baseY = ((i * 37 + 7) % 100) / 100f
+                        val y = (baseY + atmosphereDrift * (0.45f + (i % 3) * 0.15f)) % 1f
+                        val x = (baseX + sin((atmosphereDrift * 2f * PI + i * 1.1).toDouble()).toFloat() * 0.02f).coerceIn(0f, 1f)
+                        val fade = sin((y * PI).toDouble()).toFloat().coerceIn(0f, 1f)
+                        drawCircle(
+                            color = Color(0xFFFFDFA0).copy(alpha = 0.34f * fade),
+                            radius = if (i % 4 == 0) 3.0f else 1.8f,
+                            center = Offset(w * x, h * y)
+                        )
+                    }
+                    // Periodic distant storm lightning illumination through foyer glass
+                    if (lightningAlpha > 0.01f) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFFD6EAFF).copy(alpha = lightningAlpha),
+                                    Color(0xFF7CA7D6).copy(alpha = lightningAlpha * 0.35f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(w * 0.33f, h * 0.24f),
+                                radius = w * 0.72f
+                            )
+                        )
+                    }
+                } else {
+                    // Subtle breathing crimson-cyan rift shimmer along Mirror center
+                    val riftCenter = Offset(w * 0.575f, h * 0.46f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(EchoCyan.copy(alpha = 0.12f * pulseAlpha), Color.Transparent),
+                            center = riftCenter,
+                            radius = w * 0.15f
+                        ),
+                        radius = w * 0.15f,
+                        center = riftCenter
+                    )
+                    // 20 reversed-time spectral cyan embers drifting softly UPWARD
+                    for (i in 0 until 20) {
+                        val baseX = ((i * 67 + 19) % 100) / 100f
+                        val baseY = ((i * 43 + 11) % 100) / 100f
+                        val y = (baseY - atmosphereDrift * (0.55f + (i % 3) * 0.18f) + 2f) % 1f
+                        val x = (baseX + cos((atmosphereDrift * 2f * PI + i * 0.9).toDouble()).toFloat() * 0.018f).coerceIn(0f, 1f)
+                        val fade = sin((y * PI).toDouble()).toFloat().coerceIn(0f, 1f)
+                        val color = if (i % 5 == 0) EchoCrimson else EchoCyan
+                        drawCircle(
+                            color = color.copy(alpha = 0.42f * fade),
+                            radius = if (i % 3 == 0) 3.2f else 1.9f,
+                            center = Offset(w * x, h * y)
+                        )
+                    }
+                }
+
+                // Diegetic Cross-World Partner Ripple (subtle expanding luminous wave over linked object)
+                if (crossWorldPulse != null) {
+                    val rippleCenter = when (crossWorldPulse) {
+                        CrossWorldPulse.PHONE_SOLVED -> Offset(w * 0.16f, h * 0.56f)
+                        CrossWorldPulse.MIRROR_SYNCED,
+                        CrossWorldPulse.MIRROR_FROST_CLEARED -> Offset(w * 0.575f, h * 0.46f)
+                        CrossWorldPulse.CLOCK_UNLOCKED,
+                        CrossWorldPulse.CLOCK_GEARS_ALIGNED -> Offset(w * 0.695f, h * 0.42f)
+                        CrossWorldPulse.PAINTING_SHIFTED -> Offset(w * 0.855f, h * 0.22f)
+                    }
+                    val rippleColor = if (isEcho) EchoCyan else RealAmber
+                    for (k in 0..1) {
+                        val p = (partnerRipplePhase + k * 0.5f) % 1f
+                        drawCircle(
+                            color = rippleColor.copy(alpha = (1f - p) * 0.68f),
+                            radius = w * (0.03f + p * 0.11f),
+                            center = rippleCenter,
+                            style = Stroke(width = 3.5f * (1f - p) + 1.2f)
                         )
                     }
                 }

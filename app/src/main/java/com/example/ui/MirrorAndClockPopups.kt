@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -12,6 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -31,11 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,17 +55,17 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.audio.TactileHaptics
 import com.example.data.GameRoom
 import com.example.data.InventoryItem
-import com.example.data.Level1Constants
 import com.example.data.PlayerRole
-import com.example.data.TrunkSymbol
 import com.example.ui.theme.ComicInk
 import com.example.ui.theme.EchoBackground
 import com.example.ui.theme.EchoCrimson
@@ -69,18 +74,19 @@ import com.example.ui.theme.RealAmber
 import com.example.ui.theme.RealBackground
 import com.example.ui.theme.RealTextSecondary
 import com.example.ui.theme.SuccessBrass
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Pure Unsolved Case tactile Mirror of Mnemosyne:
- * Zero buttons, zero hints.
- * - Touch directly on the mirror glass to place/remove your handprint across the crack.
- *   (In Solo mode, touching the glass while your own hand is already on it syncs both sides.)
- * - Once synced, Inspector manually selects Newspaper from the bottom inventory strip
- *   and taps directly onto the glowing glass to hold the newspaper against it!
+ * - Touch directly on the mirror glass to place/remove handprint across the crack.
+ * - Inspector equips Newspaper and taps mirror to project the 14 Nov 1924 eclipse print.
+ * - Medium equips Memory Candle and physically wipes across the spectral frost seals to melt them,
+ *   revealing the 4 Seed Trunk symbols and uncovering the gleaming Mirror Shard at the base fracture!
  */
 @Composable
 fun MirrorSyncPopup(
@@ -88,15 +94,37 @@ fun MirrorSyncPopup(
     role: PlayerRole,
     isSolo: Boolean,
     newspaperSelected: Boolean,
+    memoryCandleSelected: Boolean,
     onTogglePresence: (Boolean) -> Unit,
     onSoloSync: () -> Unit,
     onHoldNewspaper: () -> Unit,
+    onFrostMeltSound: () -> Unit,
+    onClearMirrorFrost: () -> Unit,
+    onPickupMirrorShard: () -> Unit,
     onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val isEcho = role == PlayerRole.MEDIUM
     val myPresent = if (isEcho) room.mediumAtMirror else room.inspectorAtMirror
     val synced = room.isMirrorBothPresent() || room.mirrorSynced
+    val seedSymbols = remember(room.roomCode) { room.seedConfig().trunkSymbols }
+
+    val frostZoneProgress = remember(room.mirrorFrostCleared) {
+        val initVal = if (room.mirrorFrostCleared) 1f else 0f
+        mutableStateListOf(initVal, initVal, initVal, initVal)
+    }
+    val flameTrails = remember { mutableStateListOf<Pair<Offset, Offset>>() }
+    var mirrorSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastFrostSoundMs by remember { mutableStateOf(0L) }
+    val allFrostMelted = frostZoneProgress.all { it >= 1f }
+
+    LaunchedEffect(allFrostMelted) {
+        if (allFrostMelted && isEcho && synced && room.newspaperHeldToMirror && !room.mirrorFrostCleared) {
+            TactileHaptics.resonancePulse(context)
+            onClearMirrorFrost()
+        }
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "mirror_pulse")
     val resonancePulse by infiniteTransition.animateFloat(
@@ -106,6 +134,9 @@ fun MirrorSyncPopup(
         label = "mirror_glow"
     )
 
+    val zoneBounds = listOf(0.06f..0.29f, 0.29f..0.50f, 0.50f..0.71f, 0.71f..0.94f)
+    val needsFrostSweep = isEcho && synced && room.newspaperHeldToMirror && !room.mirrorFrostCleared
+
     ComicPopupFrame(
         title = "Зеркало Мнемозины",
         isEcho = isEcho,
@@ -114,7 +145,7 @@ fun MirrorSyncPopup(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(228.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(
                     if (isEcho) {
@@ -128,11 +159,13 @@ fun MirrorSyncPopup(
                     color = if (synced) (if (isEcho) EchoCyan else RealAmber) else Color(0xFF5A4935),
                     shape = RoundedCornerShape(12.dp)
                 )
+                .onSizeChanged { mirrorSize = it }
                 .semantics { contentDescription = "Стекло зеркала" }
-                .testTag("mirror_touch_button")
-                .pointerInput(isEcho, synced, myPresent, isSolo, newspaperSelected, room.newspaperHeldToMirror) {
+                .testTag(if (needsFrostSweep) "mirror_frost_sweep_area" else "mirror_touch_button")
+                .pointerInput(isEcho, synced, myPresent, isSolo, newspaperSelected, room.newspaperHeldToMirror, needsFrostSweep) {
                     detectTapGestures {
                         if (!synced) {
+                            TactileHaptics.resonancePulse(context)
                             if (isSolo && myPresent) {
                                 onSoloSync()
                             } else {
@@ -140,19 +173,60 @@ fun MirrorSyncPopup(
                             }
                         } else if (!isEcho && !room.newspaperHeldToMirror) {
                             if (newspaperSelected) {
+                                TactileHaptics.resonancePulse(context)
                                 onHoldNewspaper()
                             } else {
+                                TactileHaptics.errorBuzz(context)
                                 onLockedFeedback()
                             }
+                        } else if (needsFrostSweep) {
+                            TactileHaptics.errorBuzz(context)
+                            onLockedFeedback()
                         }
                     }
+                }
+                .pointerInput(needsFrostSweep, memoryCandleSelected) {
+                    if (!needsFrostSweep) return@pointerInput
+                    detectDragGestures(
+                        onDragStart = {
+                            if (!memoryCandleSelected) {
+                                TactileHaptics.errorBuzz(context)
+                                onLockedFeedback()
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            if (!memoryCandleSelected) return@detectDragGestures
+                            val end = change.position
+                            val start = end - dragAmount
+                            val dist = hypot(dragAmount.x, dragAmount.y)
+                            if (dist in 1f..130f) {
+                                TactileHaptics.frostShimmer(context)
+                                val now = System.currentTimeMillis()
+                                if (now - lastFrostSoundMs > 180L) {
+                                    lastFrostSoundMs = now
+                                    onFrostMeltSound()
+                                }
+                                flameTrails.add(start to end)
+                                if (flameTrails.size > 48) {
+                                    flameTrails.removeAt(0)
+                                }
+                                val w = mirrorSize.width.coerceAtLeast(1).toFloat()
+                                val nx = end.x / w
+                                zoneBounds.forEachIndexed { idx, xr ->
+                                    if (nx in xr) {
+                                        frostZoneProgress[idx] = (frostZoneProgress[idx] + dist / 340f).coerceAtMost(1f)
+                                    }
+                                }
+                            }
+                        }
+                    )
                 }
         ) {
             // Cracked mirror glass lines + spectral palm prints on left (Inspector) & right (Medium)
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                // Antique vertical fracture line down center of mirror
                 val crack = Path().apply {
                     moveTo(w * 0.49f, 0f)
                     lineTo(w * 0.52f, h * 0.28f)
@@ -170,7 +244,6 @@ fun MirrorSyncPopup(
                     style = Stroke(if (synced) 3.5f else 2f)
                 )
 
-                // Left handprint glow (Inspector presence)
                 if (room.inspectorAtMirror || room.mirrorSynced) {
                     val leftCenter = Offset(w * 0.28f, h * 0.52f)
                     drawCircle(
@@ -190,7 +263,6 @@ fun MirrorSyncPopup(
                     )
                 }
 
-                // Right handprint glow (Medium presence)
                 if (room.mediumAtMirror || room.mirrorSynced) {
                     val rightCenter = Offset(w * 0.72f, h * 0.52f)
                     drawCircle(
@@ -209,9 +281,20 @@ fun MirrorSyncPopup(
                         style = Stroke(2.5f)
                     )
                 }
+
+                // Warm cyan-gold candle wipe trail when melting frost
+                flameTrails.forEach { (s, e) ->
+                    drawLine(
+                        color = Color(0xFFFFD178).copy(alpha = 0.45f),
+                        start = s,
+                        end = e,
+                        strokeWidth = 26f,
+                        cap = StrokeCap.Round
+                    )
+                }
             }
 
-            // Tiny corner presence indicator dots on the antique frame (zero text)
+            // Tiny corner presence indicator dots on the antique frame
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -238,7 +321,7 @@ fun MirrorSyncPopup(
                 )
             }
 
-            // Center visual: Newspaper pressed against glass (Real) OR 4 Crimson Symbols (Echo)
+            // Center visual
             Box(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -257,36 +340,156 @@ fun MirrorSyncPopup(
                             )
                         }
                     }
-                } else {
-                    val displaySymbols = if (room.newspaperHeldToMirror) {
-                        Level1Constants.TRUNK_SOLUTION
-                    } else {
-                        listOf(TrunkSymbol.KEY, TrunkSymbol.HOURGLASS, TrunkSymbol.MOON, TrunkSymbol.RAVEN)
+                } else if (!synced) {
+                    Canvas(modifier = Modifier.size(160.dp, 88.dp)) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    EchoCyan.copy(alpha = 0.14f * resonancePulse),
+                                    Color.Transparent
+                                )
+                            ),
+                            radius = size.minDimension * 0.65f,
+                            center = Offset(size.width * 0.5f, size.height * 0.5f)
+                        )
                     }
+                } else if (!room.newspaperHeldToMirror) {
+                    // Awaiting newspaper date in Real World
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf("I", "II", "III", "IV").forEach { roman ->
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = roman,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = EchoCrimson.copy(alpha = 0.85f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(52.dp)
+                                            .clip(CircleShape)
+                                            .background(EchoCrimson.copy(alpha = 0.12f))
+                                            .border(
+                                                1.5.dp,
+                                                EchoCrimson.copy(alpha = 0.55f * resonancePulse),
+                                                CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "?",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = EchoCrimson.copy(alpha = 0.85f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Canvas(modifier = Modifier.size(28.dp)) {
+                            val r = size.minDimension * 0.44f
+                            val c = Offset(size.width * 0.5f, size.height * 0.5f)
+                            drawCircle(
+                                color = EchoCrimson.copy(alpha = 0.72f),
+                                radius = r,
+                                center = c,
+                                style = Stroke(2.2f)
+                            )
+                            drawCircle(
+                                color = EchoCrimson.copy(alpha = 0.35f),
+                                radius = r * 0.78f,
+                                center = Offset(c.x + r * 0.28f, c.y - r * 0.1f)
+                            )
+                        }
+                    }
+                } else {
+                    // Newspaper pressed: symbols emerge once Medium melts spectral frost with Memory Candle!
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(18.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        displaySymbols.forEachIndexed { idx, sym ->
+                        seedSymbols.forEachIndexed { idx, sym ->
+                            val melt = if (room.mirrorFrostCleared) 1f else frostZoneProgress[idx]
+                            val frostAlpha = (1f - melt).coerceIn(0f, 1f)
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
-                                    text = if (room.newspaperHeldToMirror) {
-                                        listOf("I", "II", "III", "IV")[idx]
-                                    } else "?",
+                                    text = listOf("I", "II", "III", "IV")[idx],
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson
+                                    color = EchoCyan.copy(alpha = 0.35f + 0.65f * melt)
                                 )
-                                TrunkSymbolCanvas(
-                                    symbol = sym,
-                                    modifier = Modifier.size(64.dp),
-                                    strokeColor = if (room.newspaperHeldToMirror) EchoCyan else EchoCrimson,
-                                    fillColor = EchoCrimson.copy(alpha = 0.85f),
-                                    glowColor = EchoCrimson,
-                                    flippedHorizontally = !room.newspaperHeldToMirror
-                                )
+                                Box(
+                                    modifier = Modifier.size(66.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (melt > 0.12f) {
+                                        TrunkSymbolCanvas(
+                                            symbol = sym,
+                                            modifier = Modifier.size(62.dp),
+                                            strokeColor = EchoCyan.copy(alpha = melt),
+                                            fillColor = EchoCrimson.copy(alpha = 0.85f * melt),
+                                            glowColor = EchoCrimson.copy(alpha = melt),
+                                            flippedHorizontally = false
+                                        )
+                                    }
+                                    if (frostAlpha > 0.04f) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    listOf(
+                                                        Color(0xFFCDEFFF).copy(alpha = 0.88f * frostAlpha),
+                                                        Color(0xFF71AFCB).copy(alpha = 0.56f * frostAlpha),
+                                                        Color.Transparent
+                                                    )
+                                                ),
+                                                radius = size.minDimension * 0.54f,
+                                                center = Offset(size.width * 0.5f, size.height * 0.5f)
+                                            )
+                                            // Crystalline ice shards over the hidden glyph
+                                            val cx = size.width * 0.5f
+                                            val cy = size.height * 0.5f
+                                            for (a in 0 until 6) {
+                                                val rad = a * 60.0 * PI / 180.0
+                                                drawLine(
+                                                    color = Color.White.copy(alpha = 0.72f * frostAlpha),
+                                                    start = Offset(cx, cy),
+                                                    end = Offset(
+                                                        cx + (cos(rad) * size.width * 0.38f).toFloat(),
+                                                        cy + (sin(rad) * size.height * 0.38f).toFloat()
+                                                    ),
+                                                    strokeWidth = 2.4f,
+                                                    cap = StrokeCap.Round
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            // Gleaming Mirror Shard resting along the fracture once frost is melted
+            if (isEcho && room.mirrorFrostCleared && !room.mirrorShardPickedUp) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp)
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(EchoCyan.copy(alpha = 0.14f * resonancePulse))
+                        .border(1.5.dp, EchoCyan.copy(alpha = 0.75f * resonancePulse), CircleShape)
+                        .clickable { onPickupMirrorShard() }
+                        .semantics { contentDescription = InventoryItem.MIRROR_SHARD.title }
+                        .testTag("pickup_mirror_shard_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    InventoryItemArt(item = InventoryItem.MIRROR_SHARD, modifier = Modifier.size(48.dp))
                 }
             }
         }
@@ -295,22 +498,26 @@ fun MirrorSyncPopup(
 
 /**
  * Pure Unsolved Case tactile Grandfather Clock:
- * - Echo World: Spinning chaotic clock face only.
- * - Real World (Locked): Physical glass cabinet door with brass keyhole —
- *   Inspector must manually select the Brass Key in inventory and tap directly on the keyhole!
- * - Real World (Unlocked): 3 hanging brass weights on chains across 5 notches —
- *   player physically grabs and drags each brass cylinder up/down along its chain!
+ * - Echo World (Locked): Chaotic spinning hands waiting for Inspector's Brass Key.
+ * - Echo World (Unlocked, unaligned): Tactile Echo Clockwork Mechanism — Medium inserts Mirror Shard
+ *   into the central socket, then rotates the 3 gears so all notches align at 12 o'clock!
+ * - Real World (Locked): Physical glass cabinet door with brass keyhole (Brass Key).
+ * - Real World (Unlocked): 3 hanging brass weights on chains across 5 notches.
  */
 @Composable
 fun GrandfatherClockPopup(
     room: GameRoom,
     isEcho: Boolean,
     brassKeySelected: Boolean,
+    mirrorShardSelected: Boolean,
     onUnlockClock: () -> Unit,
+    onGearTurnSound: (Boolean) -> Unit,
+    onAlignClockGears: () -> Unit,
     onAdjustWeights: (Int, Int, Int) -> Unit,
     onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val infiniteTransition = rememberInfiniteTransition(label = "clock_popup_spin")
     val spin by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -326,41 +533,234 @@ fun GrandfatherClockPopup(
         label = "clock_lock_rattle"
     )
 
+    val initialOffsets = remember(room.roomCode) { room.seedConfig().clockGearOffsets }
+    var shardInserted by remember(room.clockUnlocked, room.clockGearsAligned) {
+        mutableStateOf(room.clockGearsAligned)
+    }
+    val gearRotations = remember(room.roomCode, room.clockUnlocked, room.clockGearsAligned) {
+        if (room.clockGearsAligned) {
+            mutableStateListOf(0, 0, 0)
+        } else {
+            mutableStateListOf(initialOffsets[0], initialOffsets[1], initialOffsets[2])
+        }
+    }
+
     ComicPopupFrame(
         title = "Напольные часы",
         isEcho = isEcho,
         onClose = onClose
     ) {
         if (isEcho) {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
+            if (!room.clockUnlocked) {
                 Box(
-                    modifier = Modifier
-                        .size(176.dp)
-                        .clip(CircleShape)
-                        .background(EchoBackground)
-                        .border(2.5.dp, EchoCyan, CircleShape),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val r = size.minDimension * 0.45f
-                        for (i in 0 until 12) {
-                            val a = i * 30.0 * PI / 180.0
-                            drawLine(
-                                EchoCyan.copy(alpha = 0.6f),
-                                Offset(cx + (cos(a) * r * 0.82f).toFloat(), cy + (sin(a) * r * 0.82f).toFloat()),
-                                Offset(cx + (cos(a) * r).toFloat(), cy + (sin(a) * r).toFloat()),
-                                strokeWidth = 3f
-                            )
+                    Box(
+                        modifier = Modifier
+                            .size(176.dp)
+                            .clip(CircleShape)
+                            .background(EchoBackground)
+                            .border(2.5.dp, EchoCyan, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val r = size.minDimension * 0.45f
+                            for (i in 0 until 12) {
+                                val a = i * 30.0 * PI / 180.0
+                                drawLine(
+                                    EchoCyan.copy(alpha = 0.6f),
+                                    Offset(cx + (cos(a) * r * 0.82f).toFloat(), cy + (sin(a) * r * 0.82f).toFloat()),
+                                    Offset(cx + (cos(a) * r).toFloat(), cy + (sin(a) * r).toFloat()),
+                                    strokeWidth = 3f
+                                )
+                            }
+                            val a1 = spin * PI / 180.0
+                            val a2 = -spin * 1.7 * PI / 180.0
+                            drawLine(EchoCyan, Offset(cx, cy), Offset(cx + (cos(a1) * r * 0.78f).toFloat(), cy + (sin(a1) * r * 0.78f).toFloat()), strokeWidth = 5f, cap = StrokeCap.Round)
+                            drawLine(EchoCrimson, Offset(cx, cy), Offset(cx + (cos(a2) * r * 0.56f).toFloat(), cy + (sin(a2) * r * 0.56f).toFloat()), strokeWidth = 4f, cap = StrokeCap.Round)
                         }
-                        val a1 = spin * PI / 180.0
-                        val a2 = -spin * 1.7 * PI / 180.0
-                        drawLine(EchoCyan, Offset(cx, cy), Offset(cx + (cos(a1) * r * 0.78f).toFloat(), cy + (sin(a1) * r * 0.78f).toFloat()), strokeWidth = 5f, cap = StrokeCap.Round)
-                        drawLine(EchoCrimson, Offset(cx, cy), Offset(cx + (cos(a2) * r * 0.56f).toFloat(), cy + (sin(a2) * r * 0.56f).toFloat()), strokeWidth = 4f, cap = StrokeCap.Round)
+                    }
+                }
+            } else if (!room.clockGearsAligned) {
+                // Interactive Echo Clockwork Gears + Mirror Shard Regulator Socket
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(216.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(EchoBackground)
+                        .border(2.dp, EchoCyan.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // 3 Tactile Clockwork Gears
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (idx in 0 until 3) {
+                            val notchStep = gearRotations[idx]
+                            val aligned = notchStep == 0
+                            Box(
+                                modifier = Modifier
+                                    .size(92.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        if (!shardInserted) {
+                                            lockRattle = 10f
+                                            TactileHaptics.errorBuzz(context)
+                                            onLockedFeedback()
+                                        } else {
+                                            val next = (notchStep + 1) % 12
+                                            gearRotations[idx] = next
+                                            val isAlignedNow = next == 0
+                                            if (isAlignedNow) {
+                                                TactileHaptics.resonancePulse(context)
+                                            } else {
+                                                TactileHaptics.mechanicalClick(context)
+                                            }
+                                            onGearTurnSound(isAlignedNow)
+                                            if (gearRotations.all { it == 0 }) {
+                                                TactileHaptics.heavyUnlock(context)
+                                                onAlignClockGears()
+                                            }
+                                        }
+                                    }
+                                    .semantics { contentDescription = "Шестерня Эха ${idx + 1}" }
+                                    .testTag("echo_gear_$idx"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize().padding(4.dp)) {
+                                    val cx = size.width / 2f
+                                    val cy = size.height / 2f
+                                    val r = size.minDimension * 0.42f
+                                    // Fixed 12 o'clock brass/cyan alignment pin above gear
+                                    drawCircle(
+                                        color = if (aligned) SuccessBrass else EchoCrimson,
+                                        radius = 5f,
+                                        center = Offset(cx, cy - r - 5f)
+                                    )
+                                    // Gear teeth & rim
+                                    val gearColor = when {
+                                        aligned -> SuccessBrass
+                                        shardInserted -> EchoCyan
+                                        else -> Color(0xFF47626E)
+                                    }
+                                    val rotRad = (notchStep * 30.0 - 90.0) * PI / 180.0
+                                    for (t in 0 until 12) {
+                                        val ta = rotRad + t * 30.0 * PI / 180.0
+                                        drawLine(
+                                            color = gearColor,
+                                            start = Offset(cx + (cos(ta) * r * 0.78f).toFloat(), cy + (sin(ta) * r * 0.78f).toFloat()),
+                                            end = Offset(cx + (cos(ta) * r * 1.02f).toFloat(), cy + (sin(ta) * r * 1.02f).toFloat()),
+                                            strokeWidth = 5f,
+                                            cap = StrokeCap.Round
+                                        )
+                                    }
+                                    drawCircle(
+                                        color = Color(0xFF0A161D),
+                                        radius = r * 0.80f,
+                                        center = Offset(cx, cy)
+                                    )
+                                    drawCircle(
+                                        color = gearColor,
+                                        radius = r * 0.80f,
+                                        center = Offset(cx, cy),
+                                        style = Stroke(3f)
+                                    )
+                                    // Glowing alignment notch spoke on gear
+                                    drawLine(
+                                        color = if (aligned) SuccessBrass else EchoCrimson,
+                                        start = Offset(cx, cy),
+                                        end = Offset(cx + (cos(rotRad) * r * 0.78f).toFloat(), cy + (sin(rotRad) * r * 0.78f).toFloat()),
+                                        strokeWidth = 5f,
+                                        cap = StrokeCap.Round
+                                    )
+                                    drawCircle(gearColor, radius = 6f, center = Offset(cx, cy))
+                                }
+                            }
+                        }
+                    }
+
+                    // Triangular Regulator Socket for Mirror Shard
+                    Box(
+                        modifier = Modifier
+                            .offset { IntOffset(animatedRattle.roundToInt(), 0) }
+                            .size(width = 110.dp, height = 64.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0C1A22))
+                            .border(
+                                2.dp,
+                                if (shardInserted) SuccessBrass else EchoCyan.copy(alpha = 0.75f),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable(enabled = !shardInserted) {
+                                if (mirrorShardSelected && room.mirrorShardPickedUp) {
+                                    shardInserted = true
+                                    TactileHaptics.resonancePulse(context)
+                                    onGearTurnSound(true)
+                                } else {
+                                    lockRattle = 10f
+                                    TactileHaptics.errorBuzz(context)
+                                    onLockedFeedback()
+                                }
+                            }
+                            .semantics { contentDescription = "Гнездо для осколка зеркала" }
+                            .testTag("echo_clock_insert_shard_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (shardInserted) {
+                            InventoryItemArt(item = InventoryItem.MIRROR_SHARD, modifier = Modifier.size(46.dp))
+                        } else {
+                            Canvas(modifier = Modifier.size(42.dp)) {
+                                val slot = Path().apply {
+                                    moveTo(size.width * 0.50f, size.height * 0.12f)
+                                    lineTo(size.width * 0.86f, size.height * 0.82f)
+                                    lineTo(size.width * 0.14f, size.height * 0.82f)
+                                    close()
+                                }
+                                drawPath(slot, EchoCyan.copy(alpha = 0.18f))
+                                drawPath(slot, EchoCyan.copy(alpha = 0.85f), style = Stroke(2.4f))
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Stabilized midnight clock hands (00:00)
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(176.dp)
+                            .clip(CircleShape)
+                            .background(EchoBackground)
+                            .border(3.dp, SuccessBrass, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val r = size.minDimension * 0.45f
+                            for (i in 0 until 12) {
+                                val a = i * 30.0 * PI / 180.0
+                                drawLine(
+                                    SuccessBrass.copy(alpha = 0.72f),
+                                    Offset(cx + (cos(a) * r * 0.82f).toFloat(), cy + (sin(a) * r * 0.82f).toFloat()),
+                                    Offset(cx + (cos(a) * r).toFloat(), cy + (sin(a) * r).toFloat()),
+                                    strokeWidth = 3f
+                                )
+                            }
+                            // Both hands stabilized straight up at 00:00
+                            drawLine(EchoCyan, Offset(cx, cy), Offset(cx, cy - r * 0.80f), strokeWidth = 5f, cap = StrokeCap.Round)
+                            drawLine(SuccessBrass, Offset(cx, cy), Offset(cx, cy - r * 0.56f), strokeWidth = 6f, cap = StrokeCap.Round)
+                        }
                     }
                 }
             }
@@ -383,9 +783,11 @@ fun GrandfatherClockPopup(
                         .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             if (brassKeySelected) {
+                                TactileHaptics.heavyUnlock(context)
                                 onUnlockClock()
                             } else {
                                 lockRattle = 10f
+                                TactileHaptics.errorBuzz(context)
                                 onLockedFeedback()
                             }
                         }
@@ -479,6 +881,7 @@ private fun DraggableClockWeightTrack(
     onLevelChange: (Int) -> Unit,
     tag: String
 ) {
+    val context = LocalContext.current
     var trackHeightPx by remember { mutableFloatStateOf(1f) }
     var draggingFraction by remember { mutableStateOf<Float?>(null) }
     var currentCommittedLevel by remember(level) { mutableIntStateOf(level) }
@@ -526,6 +929,7 @@ private fun DraggableClockWeightTrack(
                         val snapped = levelForFraction(nextFrac)
                         if (snapped != currentCommittedLevel) {
                             currentCommittedLevel = snapped
+                            TactileHaptics.mechanicalClick(context)
                             onLevelChange(snapped)
                         }
                     },
@@ -586,6 +990,7 @@ fun DoorGhostPopup(
     onTriggerGlyphs: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     var swipeProgress by remember(room.fireplaceGlyphsRevealed) {
         mutableFloatStateOf(if (room.fireplaceGlyphsRevealed) 1f else 0f)
     }
@@ -612,9 +1017,11 @@ fun DoorGhostPopup(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             if (dragAmount > 0f) {
+                                TactileHaptics.lightTick(context, minIntervalMs = 65L)
                                 val width = canvasSize.width.coerceAtLeast(1).toFloat()
                                 swipeProgress = (swipeProgress + dragAmount / (width * 0.45f)).coerceIn(0f, 1f)
                                 if (swipeProgress >= 0.92f) {
+                                    TactileHaptics.resonancePulse(context)
                                     onTriggerGlyphs()
                                 }
                             }
@@ -686,8 +1093,23 @@ fun DoorGhostPopup(
 @Composable
 fun FireplaceGlyphsPopup(
     room: GameRoom,
+    onEmberSound: (Boolean) -> Unit = {},
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
+    val cfg = remember(room.roomCode) { room.seedConfig() }
+    val targets = remember(cfg) { listOf(cfg.weightLeft, cfg.weightCenter, cfg.weightRight) }
+    val probeLevels = remember(room.roomCode, room.fireplaceGlyphsRevealed) {
+        mutableStateListOf(
+            (targets[0] % 5) + 1,
+            (targets[1] % 5) + 1,
+            (targets[2] % 5) + 1
+        )
+    }
+    val lockedPillars = remember(room.roomCode, room.fireplaceGlyphsRevealed) {
+        mutableStateListOf(false, false, false)
+    }
+
     ComicPopupFrame(
         title = "Камин",
         isEcho = true,
@@ -714,26 +1136,67 @@ fun FireplaceGlyphsPopup(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly
             ) {
-                val glyphs = listOf(
-                    Pair("I", Level1Constants.WEIGHT_LEFT_TARGET),
-                    Pair("II", Level1Constants.WEIGHT_CENTER_TARGET),
-                    Pair("III", Level1Constants.WEIGHT_RIGHT_TARGET)
-                )
-                glyphs.forEach { (numeral, level) ->
+                val numerals = listOf("I", "II", "III")
+                for (idx in 0 until 3) {
+                    val targetLevel = targets[idx]
+                    val currentProbe = probeLevels[idx]
+                    val isLocked = lockedPillars[idx]
+                    var trackHeightPx by remember { mutableFloatStateOf(1f) }
+
                     ComicSurface(
                         backgroundColor = EchoBackground,
-                        borderColor = EchoCrimson,
+                        borderColor = if (isLocked) EchoCrimson else EchoCyan.copy(alpha = 0.55f),
                         borderWidth = 2.dp,
                         cornerRadius = 10.dp
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 10.dp)
+                                .onSizeChanged { trackHeightPx = it.height.coerceAtLeast(1).toFloat() }
+                                .semantics { contentDescription = "Угли камина ${numerals[idx]}" }
+                                .testTag("fireplace_glyph_$idx")
+                                .pointerInput(idx, isLocked, targetLevel) {
+                                    if (isLocked) return@pointerInput
+                                    detectVerticalDragGestures { change, _ ->
+                                        change.consume()
+                                        val frac = (change.position.y / trackHeightPx).coerceIn(0.1f, 0.9f)
+                                        val level = (((frac - 0.15f) / 0.175f).roundToInt() + 1).coerceIn(1, 5)
+                                        if (probeLevels[idx] != level) {
+                                            probeLevels[idx] = level
+                                            val matched = level == targetLevel
+                                            if (matched) {
+                                                lockedPillars[idx] = true
+                                                TactileHaptics.resonancePulse(context)
+                                            } else {
+                                                TactileHaptics.lightTick(context, minIntervalMs = 35L)
+                                            }
+                                            onEmberSound(matched)
+                                        }
+                                    }
+                                }
+                                .clickable(enabled = !isLocked) {
+                                    val next = (probeLevels[idx] % 5) + 1
+                                    probeLevels[idx] = next
+                                    val matched = next == targetLevel
+                                    if (matched) {
+                                        lockedPillars[idx] = true
+                                        TactileHaptics.resonancePulse(context)
+                                    } else {
+                                        TactileHaptics.lightTick(context, minIntervalMs = 35L)
+                                    }
+                                    onEmberSound(matched)
+                                },
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(numeral, style = MaterialTheme.typography.labelLarge, color = EchoCyan)
+                            Text(
+                                text = numerals[idx],
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isLocked) EchoCrimson else EchoCyan
+                            )
                             HeightGlyphCanvas(
-                                activeLevel = level,
-                                modifier = Modifier.size(width = 84.dp, height = 128.dp)
+                                activeLevel = currentProbe,
+                                isCalibrated = isLocked,
+                                modifier = Modifier.size(width = 84.dp, height = 132.dp)
                             )
                         }
                     }
@@ -757,6 +1220,7 @@ fun PaintingSafePopup(
     onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     var slidePx by remember(room.paintingShifted) {
         mutableFloatStateOf(if (room.paintingShifted) 36f else 0f)
     }
@@ -836,10 +1300,13 @@ fun PaintingSafePopup(
                             onDragEnd = {
                                 if (!room.paintingShifted) {
                                     slidePx = 0f
+                                    TactileHaptics.errorBuzz(context)
                                     onLockedFeedback()
                                 } else {
                                     val maxSlide = boxWidthPx * 0.46f
-                                    slidePx = if (slidePx > boxWidthPx * 0.24f) maxSlide else 36f
+                                    val opening = slidePx > boxWidthPx * 0.24f
+                                    if (opening) TactileHaptics.mechanicalClick(context)
+                                    slidePx = if (opening) maxSlide else 36f
                                 }
                             },
                             onDragCancel = {
@@ -904,17 +1371,18 @@ fun FrontDoorPopup(onClose: () -> Unit) {
 /**
  * Pure Unsolved Case tactile Study Door:
  * Physical heavy oak door with ornate brass keyhole — no shortcut button!
- * Inspector must manually select the Study Key from the bottom inventory strip
- * and tap directly on the keyhole to unlock the door and open the Deduction Board!
+ * Inspector selects the Study Key from Inventory and taps directly on the keyhole
+ * to throw the heavy deadbolt and complete Chapter I!
  */
 @Composable
 fun StudyDoorPopup(
     room: GameRoom,
     studyKeySelected: Boolean,
-    onOpenDeduction: () -> Unit,
+    onUnlockStudyDoor: () -> Unit,
     onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     var rattle by remember { mutableFloatStateOf(0f) }
     val animatedRattle by animateFloatAsState(
         targetValue = rattle,
@@ -945,14 +1413,16 @@ fun StudyDoorPopup(
                     .clip(RoundedCornerShape(43.dp))
                     .clickable {
                         if (studyKeySelected && room.studyKeyPickedUp) {
-                            onOpenDeduction()
+                            TactileHaptics.heavyUnlock(context)
+                            onUnlockStudyDoor()
                         } else {
                             rattle = 10f
+                            TactileHaptics.errorBuzz(context)
                             onLockedFeedback()
                         }
                     }
                     .semantics { contentDescription = "Замочная скважина двери в Кабинет" }
-                    .testTag("study_door_open_deduction_button"),
+                    .testTag("study_door_unlock_button"),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {

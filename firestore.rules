@@ -31,10 +31,12 @@ service cloud.firestore {
       return data.keys().hasAll([
                'roomCode', 'hostUid', 'status', 'currentLevel',
                'inspectorUid', 'mediumUid', 'inspectorName', 'mediumName', 'memberUids',
-               'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
-               'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
-               'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
-               'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+               'pencilPickedUp', 'guestbookRubbed', 'tuningForkPickedUp', 'deskGhostTuned',
+               'ghostAudioPlayed', 'phoneSolved', 'newspaperPickedUp', 'memoryCandlePickedUp',
+               'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+               'mirrorFrostCleared', 'mirrorShardPickedUp', 'mirrorSynced', 'trunkUnlocked',
+               'brassKeyPickedUp', 'handkerchiefPickedUp', 'frontDoorInspected',
+               'clockUnlocked', 'clockGearsAligned', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
                'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
                'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
                'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',
@@ -45,10 +47,12 @@ service cloud.firestore {
              data.keys().hasOnly([
                'roomCode', 'hostUid', 'status', 'currentLevel',
                'inspectorUid', 'mediumUid', 'inspectorName', 'mediumName', 'memberUids',
-               'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
-               'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
-               'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
-               'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+               'pencilPickedUp', 'guestbookRubbed', 'tuningForkPickedUp', 'deskGhostTuned',
+               'ghostAudioPlayed', 'phoneSolved', 'newspaperPickedUp', 'memoryCandlePickedUp',
+               'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+               'mirrorFrostCleared', 'mirrorShardPickedUp', 'mirrorSynced', 'trunkUnlocked',
+               'brassKeyPickedUp', 'handkerchiefPickedUp', 'frontDoorInspected',
+               'clockUnlocked', 'clockGearsAligned', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
                'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
                'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
                'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',
@@ -68,18 +72,24 @@ service cloud.firestore {
              data.memberUids[0] is string &&
              data.pencilPickedUp is bool &&
              data.guestbookRubbed is bool &&
+             data.tuningForkPickedUp is bool &&
+             data.deskGhostTuned is bool &&
              data.ghostAudioPlayed is bool &&
              data.phoneSolved is bool &&
              data.newspaperPickedUp is bool &&
+             data.memoryCandlePickedUp is bool &&
              data.inspectorAtMirror is bool &&
              data.mediumAtMirror is bool &&
              data.newspaperHeldToMirror is bool &&
+             data.mirrorFrostCleared is bool &&
+             data.mirrorShardPickedUp is bool &&
              data.mirrorSynced is bool &&
              data.trunkUnlocked is bool &&
              data.brassKeyPickedUp is bool &&
              data.handkerchiefPickedUp is bool &&
              data.frontDoorInspected is bool &&
              data.clockUnlocked is bool &&
+             data.clockGearsAligned is bool &&
              data.doorGhostTriggered is bool &&
              data.fireplaceGlyphsRevealed is bool &&
              data.clockWeightLeft is int && data.clockWeightLeft >= 1 && data.clockWeightLeft <= 5 &&
@@ -178,10 +188,12 @@ service cloud.firestore {
                            incoming().mediumUid == existing().mediumUid &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'status', 'currentLevel',
-                             'pencilPickedUp', 'guestbookRubbed', 'ghostAudioPlayed', 'phoneSolved',
-                             'newspaperPickedUp', 'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
-                             'mirrorSynced', 'trunkUnlocked', 'brassKeyPickedUp', 'handkerchiefPickedUp',
-                             'frontDoorInspected', 'clockUnlocked', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
+                             'pencilPickedUp', 'guestbookRubbed', 'tuningForkPickedUp', 'deskGhostTuned',
+                             'ghostAudioPlayed', 'phoneSolved', 'newspaperPickedUp', 'memoryCandlePickedUp',
+                             'inspectorAtMirror', 'mediumAtMirror', 'newspaperHeldToMirror',
+                             'mirrorFrostCleared', 'mirrorShardPickedUp', 'mirrorSynced', 'trunkUnlocked',
+                             'brassKeyPickedUp', 'handkerchiefPickedUp', 'frontDoorInspected',
+                             'clockUnlocked', 'clockGearsAligned', 'doorGhostTriggered', 'fireplaceGlyphsRevealed',
                              'clockWeightLeft', 'clockWeightCenter', 'clockWeightRight', 'paintingShifted',
                              'studyKeyPickedUp', 'deductionOpen', 'inspectorSuspectPick', 'mediumSuspectPick',
                              'inspectorItemPick', 'mediumItemPick', 'inspectorConfirmed', 'mediumConfirmed',

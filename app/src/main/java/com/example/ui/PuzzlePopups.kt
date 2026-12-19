@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -47,6 +48,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -69,6 +72,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.audio.TactileHaptics
 import com.example.data.GameRoom
 import com.example.data.HotspotId
 import com.example.data.InventoryItem
@@ -92,7 +96,9 @@ import com.example.ui.theme.RealTextPrimary
 import com.example.ui.theme.RealTextSecondary
 import com.example.ui.theme.SuccessBrass
 import com.example.viewmodel.GameViewModel
+import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -189,6 +195,7 @@ fun FoyerPopupRouter(
         HotspotId.GUESTBOOK -> GuestbookPopup(
             room = room,
             pencilSelected = selectedItem == InventoryItem.PENCIL,
+            onShadeSound = { viewModel.playPencilShadeSound() },
             onRubComplete = { viewModel.completeGuestbookRubbing() },
             onClose = { viewModel.closePopup() }
         )
@@ -203,9 +210,13 @@ fun FoyerPopupRouter(
 
         HotspotId.DESK_GHOST -> DeskGhostPopup(
             room = room,
+            tuningForkSelected = selectedItem == InventoryItem.TUNING_FORK,
             echoPlaying = echoPlaying,
             echoSubtitle = echoSubtitle,
+            onTuningPulseSound = { viewModel.playTuningForkSound(locked = false) },
+            onTuningComplete = { viewModel.completeDeskGhostTuning() },
             onPlayEcho = { viewModel.triggerDeskGhostEcho() },
+            onLockedFeedback = { viewModel.playMechanicalClick(1) },
             onClose = { viewModel.closePopup() }
         )
 
@@ -235,9 +246,13 @@ fun FoyerPopupRouter(
             role = role,
             isSolo = isSolo,
             newspaperSelected = selectedItem == InventoryItem.NEWSPAPER,
+            memoryCandleSelected = selectedItem == InventoryItem.MEMORY_CANDLE,
             onTogglePresence = { viewModel.setMirrorPresence(it) },
             onSoloSync = { viewModel.triggerSoloMirrorSync() },
             onHoldNewspaper = { viewModel.holdNewspaperToMirror() },
+            onFrostMeltSound = { viewModel.playFrostMeltSound() },
+            onClearMirrorFrost = { viewModel.clearMirrorFrost() },
+            onPickupMirrorShard = { viewModel.requestItemPickup(InventoryItem.MIRROR_SHARD) },
             onLockedFeedback = { viewModel.playMechanicalClick(1) },
             onClose = { viewModel.closePopup() }
         )
@@ -246,7 +261,10 @@ fun FoyerPopupRouter(
             room = room,
             isEcho = role == PlayerRole.MEDIUM,
             brassKeySelected = selectedItem == InventoryItem.BRASS_KEY,
+            mirrorShardSelected = selectedItem == InventoryItem.MIRROR_SHARD,
             onUnlockClock = { viewModel.unlockClockWithBrassKey() },
+            onGearTurnSound = { aligned -> viewModel.playClockGearSound(aligned) },
+            onAlignClockGears = { viewModel.completeClockGearsAlignment() },
             onAdjustWeights = { l, c, r -> viewModel.adjustClockWeights(l, c, r) },
             onLockedFeedback = { viewModel.playMechanicalClick(1) },
             onClose = { viewModel.closePopup() }
@@ -260,6 +278,7 @@ fun FoyerPopupRouter(
 
         HotspotId.FIREPLACE_GLYPHS -> FireplaceGlyphsPopup(
             room = room,
+            onEmberSound = { calibrated -> viewModel.playEmberSound(calibrated) },
             onClose = { viewModel.closePopup() }
         )
 
@@ -277,39 +296,64 @@ fun FoyerPopupRouter(
         HotspotId.STUDY_DOOR -> StudyDoorPopup(
             room = room,
             studyKeySelected = selectedItem == InventoryItem.STUDY_KEY,
-            onOpenDeduction = { viewModel.openDeductionBoard() },
+            onUnlockStudyDoor = { viewModel.unlockStudyDoorWithKey() },
             onLockedFeedback = { viewModel.playMechanicalClick(1) },
             onClose = { viewModel.closePopup() }
         )
 
-        HotspotId.PENCIL -> viewModel.closePopup()
+        HotspotId.PENCIL,
+        HotspotId.TUNING_FORK,
+        HotspotId.MEMORY_CANDLE -> viewModel.closePopup()
     }
 }
 
 /**
  * Pure Unsolved Case tactile Guestbook:
- * Zero buttons, zero progress bars, zero hints.
- * Player must manually pick the Pencil from the bottom inventory strip
- * and physically rub back and forth across the embossed paper to shade out the hidden digits.
+ * Zero buttons, zero progress bars, zero hints, and ZERO pre-rub digit visibility.
+ * Each of the 4 embossed digits only emerges inside the graphite once the player
+ * manually equips the Pencil and physically shades across that specific spot on the page.
  */
 @Composable
 private fun GuestbookPopup(
     room: GameRoom,
     pencilSelected: Boolean,
+    onShadeSound: () -> Unit,
     onRubComplete: () -> Unit,
     onClose: () -> Unit
 ) {
-    var rubbedDistance by remember(room.guestbookRubbed) {
-        mutableFloatStateOf(if (room.guestbookRubbed) 1f else 0f)
+    val context = LocalContext.current
+    val digitProgress = remember(room.guestbookRubbed) {
+        val initVal = if (room.guestbookRubbed) 1f else 0f
+        mutableStateListOf(initVal, initVal, initVal, initVal)
     }
     var pageSize by remember { mutableStateOf(IntSize.Zero) }
     val strokes = remember { mutableStateListOf<GraphiteStroke>() }
+    var lastSoundMs by remember { mutableStateOf(0L) }
 
-    LaunchedEffect(rubbedDistance) {
-        if (rubbedDistance >= 1f && !room.guestbookRubbed) {
+    val allDigitsRevealed = digitProgress.all { it >= 1f }
+    LaunchedEffect(allDigitsRevealed) {
+        if (allDigitsRevealed && !room.guestbookRubbed) {
+            TactileHaptics.resonancePulse(context)
             onRubComplete()
         }
     }
+
+    // 4 non-linear 2x2 quadrants across the parchment sheet so Inspector learns WHICH 4 digits (2,4,7,9),
+    // while ONLY Medium's Echo Phone reveals the dialing order I -> IV (4 -> 7 -> 2 -> 9).
+    val quadrantBounds = listOf(
+        Pair(0.06f..0.48f, 0.30f..0.63f), // TL
+        Pair(0.50f..0.94f, 0.30f..0.63f), // TR
+        Pair(0.06f..0.48f, 0.60f..0.94f), // BL
+        Pair(0.50f..0.94f, 0.60f..0.94f)  // BR
+    )
+    val quadrantCenters = listOf(
+        Offset(0.27f, 0.47f),
+        Offset(0.73f, 0.47f),
+        Offset(0.27f, 0.77f),
+        Offset(0.73f, 0.77f)
+    )
+    val seedConfig = room.seedConfig()
+    val digitLabels = remember(seedConfig) { seedConfig.guestbookDigits.map { it.toString() } }
 
     ComicPopupFrame(
         title = "Гостевой журнал",
@@ -319,7 +363,7 @@ private fun GuestbookPopup(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(218.dp)
+                .height(236.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(RealParchment)
                 .border(2.5.dp, ComicInk, RoundedCornerShape(8.dp))
@@ -334,24 +378,30 @@ private fun GuestbookPopup(
                             val dist = hypot(dragAmount.x, dragAmount.y)
                             if (dist in 1f..120f) {
                                 strokes.add(GraphiteStroke(start, end))
-                                // Only shading over the embossed lower-center area reveals the indentation
+                                TactileHaptics.lightTick(context, minIntervalMs = 60L)
+                                val now = System.currentTimeMillis()
+                                if (now - lastSoundMs > 135L) {
+                                    lastSoundMs = now
+                                    onShadeSound()
+                                }
                                 val w = pageSize.width.coerceAtLeast(1).toFloat()
                                 val h = pageSize.height.coerceAtLeast(1).toFloat()
-                                val inEmbossedZone = end.x in (w * 0.16f)..(w * 0.84f) &&
-                                    end.y in (h * 0.36f)..(h * 0.88f)
-                                if (inEmbossedZone) {
-                                    // Requires authentic back-and-forth pencil shading (~2200px total stroke)
-                                    rubbedDistance = (rubbedDistance + dist / 2200f).coerceAtMost(1f)
+                                val nx = end.x / w
+                                val ny = end.y / h
+                                quadrantBounds.forEachIndexed { idx, (xRange, yRange) ->
+                                    if (nx in xRange && ny in yRange) {
+                                        digitProgress[idx] = (digitProgress[idx] + dist / 480f).coerceAtMost(1f)
+                                    }
                                 }
                             }
                         }
                     }
                 }
         ) {
-            // Parchment ruling lines, realistic graphite hatching strokes, and subtle paper grain
+            // Parchment ruling lines, graphite charcoal shading, and realistic pencil hatching strokes
             Canvas(modifier = Modifier.fillMaxSize()) {
-                for (i in 1..7) {
-                    val y = size.height * (i / 8f)
+                for (i in 1..8) {
+                    val y = size.height * (i / 9f)
                     drawLine(
                         color = Color(0xFF9E8D70).copy(alpha = 0.42f),
                         start = Offset(18f, y),
@@ -366,19 +416,30 @@ private fun GuestbookPopup(
                     end = Offset(size.width * 0.92f, 20f),
                     strokeWidth = 1.8f
                 )
-                // If already rubbed in saved state, show shaded graphite patch
-                if (room.guestbookRubbed && strokes.isEmpty()) {
-                    drawRoundRect(
-                        color = Color(0xFF423D36).copy(alpha = 0.28f),
-                        topLeft = Offset(size.width * 0.2f, size.height * 0.48f),
-                        size = Size(size.width * 0.6f, size.height * 0.34f),
-                        cornerRadius = CornerRadius(14f, 14f)
-                    )
+                // Soft localized charcoal smudge only where each embossed quadrant has been shaded
+                quadrantCenters.forEachIndexed { idx, cFrac ->
+                    val reveal = ((digitProgress[idx] - 0.14f) / 0.86f).coerceIn(0f, 1f)
+                    if (reveal > 0.01f) {
+                        val center = Offset(size.width * cFrac.x, size.height * cFrac.y)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(0xFF2B2621).copy(alpha = 0.78f * reveal),
+                                    Color(0xFF3A342E).copy(alpha = 0.42f * reveal),
+                                    Color.Transparent
+                                ),
+                                center = center,
+                                radius = size.height * 0.22f
+                            ),
+                            radius = size.height * 0.22f,
+                            center = center
+                        )
+                    }
                 }
                 // User's actual pencil strokes
                 strokes.forEach { s ->
                     drawLine(
-                        color = Color(0xFF3A3530).copy(alpha = 0.26f),
+                        color = Color(0xFF342F2A).copy(alpha = 0.30f),
                         start = s.start,
                         end = s.end,
                         strokeWidth = 22f,
@@ -390,7 +451,7 @@ private fun GuestbookPopup(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -401,14 +462,44 @@ private fun GuestbookPopup(
                     textAlign = TextAlign.Center
                 )
 
-                // Barely perceptible blind indentation until physically shaded with graphite
-                val revealAlpha = (0.035f + rubbedDistance * 0.965f).coerceIn(0.035f, 1f)
-                Text(
-                    text = "4 — 7 — 2 — 9",
-                    style = MaterialTheme.typography.displayMedium,
-                    color = Color(0xFF231F1B).copy(alpha = revealAlpha),
-                    modifier = Modifier.padding(bottom = 18.dp)
-                )
+                // Four completely hidden scattered digits: 0% visible until individually shaded over with graphite
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(top = 6.dp),
+                    verticalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    listOf(0 to 1, 2 to 3).forEach { (leftIdx, rightIdx) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            listOf(leftIdx, rightIdx).forEach { idx ->
+                                val reveal = ((digitProgress[idx] - 0.18f) / 0.82f).coerceIn(0f, 1f)
+                                Box(
+                                    modifier = Modifier.size(width = 56.dp, height = 56.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (reveal > 0.01f) {
+                                        Text(
+                                            text = digitLabels[idx],
+                                            style = MaterialTheme.typography.displaySmall,
+                                            color = Color(0xFF171411).copy(alpha = 0.55f * reveal),
+                                            modifier = Modifier.offset(x = 1.5.dp, y = 1.5.dp)
+                                        )
+                                        Text(
+                                            text = digitLabels[idx],
+                                            style = MaterialTheme.typography.displaySmall,
+                                            color = RealParchment.copy(alpha = 0.96f * reveal)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -428,12 +519,15 @@ private fun RotaryPhonePopup(
     onSubmitDigits: (List<Int>) -> Boolean,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     val dialedDigits = remember { mutableStateListOf<Int>() }
     var activeDigit by remember { mutableStateOf<Int?>(null) }
     var dragRotationDeg by remember { mutableFloatStateOf(0f) }
     var lastTouchAngleDeg by remember { mutableFloatStateOf(0f) }
     var hitStop by remember { mutableStateOf(false) }
     var dialSize by remember { mutableStateOf(IntSize.Zero) }
+    val dialShake = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
     val smoothWheelDeg by animateFloatAsState(
         targetValue = dragRotationDeg,
@@ -441,8 +535,16 @@ private fun RotaryPhonePopup(
         label = "rotary_physical_wheel"
     )
     val dialOrder = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 0)
-    // Echo World glowing fingerprints: 4 -> I, 7 -> II, 2 -> III, 9 -> IV
-    val echoFingerprints = mapOf(4 to "I", 7 to "II", 2 to "III", 9 to "IV")
+    // Echo World glowing fingerprints derived from Seed, visible ONLY after Tuning Fork tunes the Desk Ghost
+    val seedConfig = room.seedConfig()
+    val echoFingerprints = remember(seedConfig, isEcho, room.deskGhostTuned) {
+        if (!isEcho || !room.deskGhostTuned) {
+            emptyMap()
+        } else {
+            val romans = listOf("I", "II", "III", "IV")
+            seedConfig.phoneDigits.withIndex().associate { (i, d) -> d to romans[i] }
+        }
+    }
     // Finger stop sits at +36° (bottom-right)
     val stopAngleDeg = 36f
 
@@ -522,6 +624,7 @@ private fun RotaryPhonePopup(
             Box(
                 modifier = Modifier
                     .size(226.dp)
+                    .offset { IntOffset(dialShake.value.roundToInt(), 0) }
                     .onSizeChanged { dialSize = it }
                     .testTag("rotary_phone_wheel")
                     .pointerInput(isEcho, room.phoneSolved) {
@@ -570,6 +673,7 @@ private fun RotaryPhonePopup(
                                 dragRotationDeg = nextRot
                                 if (!hitStop && nextRot >= maxRot * 0.78f) {
                                     hitStop = true
+                                    TactileHaptics.mechanicalClick(context)
                                     onDigitSound(digit)
                                 }
                             },
@@ -584,8 +688,18 @@ private fun RotaryPhonePopup(
                                         dialedDigits.add(digit)
                                         if (dialedDigits.size == 4) {
                                             val ok = onSubmitDigits(dialedDigits.toList())
-                                            if (!ok) {
+                                            if (ok) {
+                                                TactileHaptics.resonancePulse(context)
+                                            } else {
+                                                TactileHaptics.errorBuzz(context)
                                                 dialedDigits.clear()
+                                                scope.launch {
+                                                    dialShake.snapTo(14f)
+                                                    dialShake.animateTo(
+                                                        0f,
+                                                        spring(dampingRatio = 0.24f, stiffness = 950f)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -645,6 +759,7 @@ private fun RotaryPhonePopup(
                             color = when {
                                 isDragged -> RealAmber.copy(alpha = 0.85f)
                                 hasEchoPrint -> EchoCyan.copy(alpha = 0.32f)
+                                isEcho && !room.deskGhostTuned -> EchoCrimson.copy(alpha = 0.14f)
                                 isEcho -> EchoBackground.copy(alpha = 0.88f)
                                 else -> RealParchment.copy(alpha = 0.92f)
                             },
@@ -652,7 +767,11 @@ private fun RotaryPhonePopup(
                             center = Offset(hx, hy)
                         )
                         drawCircle(
-                            color = if (hasEchoPrint) EchoCyan else ComicInk,
+                            color = when {
+                                hasEchoPrint -> EchoCyan
+                                isEcho && !room.deskGhostTuned -> EchoCrimson.copy(alpha = 0.55f)
+                                else -> ComicInk
+                            },
                             radius = holeR,
                             center = Offset(hx, hy),
                             style = Stroke(if (hasEchoPrint) 3f else 2.2f)
@@ -669,7 +788,7 @@ private fun RotaryPhonePopup(
                     )
                 }
 
-                // Minimal diegetic marks inside holes (I-IV fingerprints in Echo; faint worn "1" in Real)
+                // Minimal diegetic marks inside holes (I-IV fingerprints in Echo; faint noise if untuned)
                 val radiusDp = 74.dp
                 dialOrder.forEachIndexed { idx, digit ->
                     val angleDeg = baseAngleForIndex(idx) + visualRot
@@ -678,7 +797,8 @@ private fun RotaryPhonePopup(
                     val yOff = (sin(angleRad) * radiusDp.value).dp
                     val echoOrder = echoFingerprints[digit]
                     val label = when {
-                        isEcho -> echoOrder ?: ""
+                        isEcho && room.deskGhostTuned -> echoOrder ?: ""
+                        isEcho -> if (digit in seedConfig.phoneDigits) "~" else ""
                         digit == 1 -> "1"
                         else -> ""
                     }
@@ -686,16 +806,22 @@ private fun RotaryPhonePopup(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (isEcho) EchoCyan else ComicInk.copy(alpha = 0.55f),
+                            color = if (isEcho && room.deskGhostTuned) EchoCyan
+                            else if (isEcho) EchoCrimson.copy(alpha = 0.72f)
+                            else ComicInk.copy(alpha = 0.55f),
                             modifier = Modifier.offset(x = xOff, y = yOff)
                         )
                     }
                 }
 
                 Text(
-                    text = if (isEcho) "ЭХО" else "1924",
+                    text = if (isEcho) {
+                        if (room.deskGhostTuned) "ЭХО" else "ПОМЕХИ"
+                    } else {
+                        "1924"
+                    },
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (isEcho) EchoCyan else ComicInk
+                    color = if (isEcho && !room.deskGhostTuned) EchoCrimson else if (isEcho) EchoCyan else ComicInk
                 )
             }
         }
@@ -703,18 +829,34 @@ private fun RotaryPhonePopup(
 }
 
 /**
- * Pure tactile Desk Ghost:
- * No "Listen" button — player physically touches / holds directly on the spectral silhouette
- * to tune into its 5-second audio echo.
+ * Tactile Desk Ghost with Tuning Fork Resonance Oscilloscope:
+ * - Before tuning: Medium must equip the Tuning Fork and drag the brass/cyan Resonance Slider
+ *   until the live cyan waveform locks onto the crimson spectral frequency!
+ * - Once tuned: Touching the spectral silhouette plays the 5-second audio echo and clarifies
+ *   the glowing Roman numerals inside the Echo Rotary Phone.
  */
 @Composable
 private fun DeskGhostPopup(
     room: GameRoom,
+    tuningForkSelected: Boolean,
     echoPlaying: Boolean,
     echoSubtitle: String?,
+    onTuningPulseSound: () -> Unit,
+    onTuningComplete: () -> Unit,
     onPlayEcho: () -> Unit,
+    onLockedFeedback: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
+    val targetFrequency = remember(room.roomCode) { room.seedConfig().deskGhostFrequency }
+    var sliderFrequency by remember(room.deskGhostTuned) {
+        mutableFloatStateOf(if (room.deskGhostTuned) targetFrequency else 0.16f)
+    }
+    var sliderWidthPx by remember { mutableFloatStateOf(1f) }
+    var lastForkPingMs by remember { mutableStateOf(0L) }
+    val sliderShake = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+
     val infiniteTransition = rememberInfiniteTransition(label = "ghost_echo_ripple")
     val ripple by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -725,6 +867,9 @@ private fun DeskGhostPopup(
         ),
         label = "ripple_phase"
     )
+
+    val freqDelta = abs(sliderFrequency - targetFrequency)
+    val resonanceRatio = (1f - (freqDelta / 0.45f)).coerceIn(0f, 1f)
 
     ComicPopupFrame(
         title = "Призрак у телефона",
@@ -742,16 +887,18 @@ private fun DeskGhostPopup(
                     .clip(RoundedCornerShape(10.dp))
                     .background(EchoBackground)
                     .border(
-                        width = if (echoPlaying) 2.5.dp else 1.5.dp,
-                        color = if (echoPlaying) EchoCyan else EchoCyan.copy(alpha = 0.55f),
+                        width = if (echoPlaying || room.deskGhostTuned) 2.5.dp else 1.5.dp,
+                        color = if (room.deskGhostTuned) EchoCyan else EchoCrimson.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(10.dp)
                     )
                     .semantics { contentDescription = "Силуэт призрака у телефона" }
                     .testTag("play_ghost_echo_button")
-                    .pointerInput(echoPlaying) {
+                    .pointerInput(echoPlaying, room.deskGhostTuned) {
                         detectTapGestures(
                             onPress = {
-                                if (!echoPlaying) {
+                                if (!room.deskGhostTuned) {
+                                    onLockedFeedback()
+                                } else if (!echoPlaying) {
                                     onPlayEcho()
                                 }
                                 tryAwaitRelease()
@@ -763,13 +910,13 @@ private fun DeskGhostPopup(
                 Canvas(modifier = Modifier.fillMaxSize().padding(14.dp)) {
                     val w = size.width
                     val h = size.height
-                    // Concentric echo wave rings radiating from handset
                     val handsetCenter = Offset(w * 0.32f, h * 0.36f)
-                    val ringCount = if (echoPlaying) 3 else 1
+                    val ringCount = if (echoPlaying || room.deskGhostTuned) 3 else 1
+                    val waveColor = if (room.deskGhostTuned) EchoCyan else EchoCrimson
                     for (i in 0 until ringCount) {
                         val phase = (ripple + i / 3f) % 1f
                         drawCircle(
-                            color = EchoCyan.copy(alpha = (1f - phase) * if (echoPlaying) 0.55f else 0.22f),
+                            color = waveColor.copy(alpha = (1f - phase) * if (echoPlaying) 0.55f else 0.25f),
                             radius = w * (0.14f + phase * 0.42f),
                             center = handsetCenter,
                             style = Stroke(2.2f)
@@ -783,8 +930,8 @@ private fun DeskGhostPopup(
                         lineTo(w * 0.78f, h * 0.96f)
                         close()
                     }
-                    drawPath(body, EchoCyan.copy(alpha = 0.20f))
-                    drawPath(body, EchoCyan, style = Stroke(3.2f))
+                    drawPath(body, EchoCyan.copy(alpha = if (room.deskGhostTuned) 0.24f else 0.10f))
+                    drawPath(body, if (room.deskGhostTuned) EchoCyan else EchoCyan.copy(alpha = 0.55f), style = Stroke(3.2f))
                     drawCircle(EchoCyan.copy(alpha = 0.24f), radius = w * 0.17f, center = Offset(w * 0.50f, h * 0.30f))
                     drawCircle(EchoCyan, radius = w * 0.17f, center = Offset(w * 0.50f, h * 0.30f), style = Stroke(3f))
                     drawLine(EchoCyan, Offset(w * 0.22f, h * 0.22f), Offset(w * 0.78f, h * 0.22f), strokeWidth = 5f, cap = StrokeCap.Round)
@@ -801,23 +948,184 @@ private fun DeskGhostPopup(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                val quote = when {
-                    echoPlaying && echoSubtitle != null -> echoSubtitle
-                    room.ghostAudioPlayed -> "«...Он запер двери изнутри... ключ и платок спрятаны в сундуке... набираю код на диске... слышишь бой часов?..»"
-                    else -> ""
+            if (!room.deskGhostTuned) {
+                // Oscilloscope waveform alignment + physical Tuning Fork resonance slider
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(106.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EchoBackground)
+                            .border(1.5.dp, EchoCyan.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
+                            val w = size.width
+                            val h = size.height
+                            val midY = h * 0.5f
+
+                            // Target crimson phantom wave
+                            val targetPath = Path()
+                            val livePath = Path()
+                            val steps = 64
+                            for (i in 0..steps) {
+                                val t = i / steps.toFloat()
+                                val x = t * w
+                                val targetCycles = 1.6f + targetFrequency * 4.2f
+                                val liveCycles = 1.6f + sliderFrequency * 4.2f
+                                val phaseShift = ripple * (2f * PI.toFloat())
+                                val ty = midY + sin(t * targetCycles * 2f * PI.toFloat() + phaseShift) * (h * 0.30f)
+                                val ly = midY + sin(t * liveCycles * 2f * PI.toFloat() + phaseShift) * (h * 0.30f)
+                                if (i == 0) {
+                                    targetPath.moveTo(x, ty)
+                                    livePath.moveTo(x, ly)
+                                } else {
+                                    targetPath.lineTo(x, ty)
+                                    livePath.lineTo(x, ly)
+                                }
+                            }
+                            drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, midY), Offset(w, midY), strokeWidth = 1.5f)
+                            drawPath(targetPath, EchoCrimson.copy(alpha = 0.80f), style = Stroke(3.2f, cap = StrokeCap.Round))
+                            drawPath(
+                                livePath,
+                                if (resonanceRatio > 0.86f) SuccessBrass else EchoCyan,
+                                style = Stroke(if (tuningForkSelected) 3.4f else 2.2f, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+
+                    // Tactile horizontal brass/cyan tuning track
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .offset { IntOffset(sliderShake.value.roundToInt(), 0) }
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0A161D))
+                            .border(
+                                1.5.dp,
+                                if (tuningForkSelected) EchoCyan else EchoCrimson.copy(alpha = 0.55f),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .onSizeChanged { sliderWidthPx = it.width.coerceAtLeast(1).toFloat() }
+                            .semantics { contentDescription = "Регулятор резонанса камертона" }
+                            .testTag("desk_ghost_frequency_slider")
+                            .pointerInput(tuningForkSelected, room.deskGhostTuned, targetFrequency) {
+                                detectDragGestures(
+                                    onDragStart = { start ->
+                                        if (!tuningForkSelected) {
+                                            TactileHaptics.errorBuzz(context)
+                                            onLockedFeedback()
+                                            scope.launch {
+                                                sliderShake.snapTo(12f)
+                                                sliderShake.animateTo(0f, spring(dampingRatio = 0.25f, stiffness = 850f))
+                                            }
+                                        } else {
+                                            val frac = (start.x / sliderWidthPx).coerceIn(0.10f, 0.92f)
+                                            sliderFrequency = frac
+                                            TactileHaptics.lightTick(context)
+                                        }
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        if (!tuningForkSelected) return@detectDragGestures
+                                        val frac = (change.position.x / sliderWidthPx).coerceIn(0.10f, 0.92f)
+                                        sliderFrequency = frac
+                                        val dist = abs(sliderFrequency - targetFrequency)
+                                        TactileHaptics.lightTick(context, minIntervalMs = if (dist < 0.16f) 45L else 85L)
+                                        val now = System.currentTimeMillis()
+                                        if (dist < 0.18f && now - lastForkPingMs > 280L) {
+                                            lastForkPingMs = now
+                                            onTuningPulseSound()
+                                        }
+                                        if (dist <= 0.055f) {
+                                            TactileHaptics.resonancePulse(context)
+                                            onTuningComplete()
+                                        }
+                                    },
+                                    onDragEnd = {
+                                        if (tuningForkSelected && abs(sliderFrequency - targetFrequency) <= 0.055f) {
+                                            TactileHaptics.resonancePulse(context)
+                                            onTuningComplete()
+                                        }
+                                    }
+                                )
+                            }
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val cy = h * 0.5f
+                            // Engraved ticks
+                            for (i in 1..9) {
+                                val x = w * (i / 10f)
+                                drawLine(
+                                    color = EchoCyan.copy(alpha = 0.24f),
+                                    start = Offset(x, h * 0.24f),
+                                    end = Offset(x, h * 0.76f),
+                                    strokeWidth = 2f
+                                )
+                            }
+                            drawLine(
+                                color = EchoCyan.copy(alpha = 0.55f),
+                                start = Offset(w * 0.08f, cy),
+                                end = Offset(w * 0.92f, cy),
+                                strokeWidth = 4f,
+                                cap = StrokeCap.Round
+                            )
+                            val knobX = w * sliderFrequency.coerceIn(0.10f, 0.92f)
+                            drawCircle(
+                                color = if (tuningForkSelected) EchoCyan else EchoCrimson.copy(alpha = 0.65f),
+                                radius = 16f,
+                                center = Offset(knobX, cy)
+                            )
+                            drawCircle(
+                                color = ComicInk,
+                                radius = 16f,
+                                center = Offset(knobX, cy),
+                                style = Stroke(2.5f)
+                            )
+                            // Mini tuning fork emblem inside thumb
+                            drawLine(
+                                color = ComicInk,
+                                start = Offset(knobX - 4f, cy - 8f),
+                                end = Offset(knobX - 4f, cy + 2f),
+                                strokeWidth = 2.4f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = ComicInk,
+                                start = Offset(knobX + 4f, cy - 8f),
+                                end = Offset(knobX + 4f, cy + 2f),
+                                strokeWidth = 2.4f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
                 }
-                if (quote.isNotEmpty()) {
-                    Text(
-                        text = quote,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = if (echoPlaying) EchoCyan else EchoTextPrimary
-                    )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    val quote = when {
+                        echoPlaying && echoSubtitle != null -> echoSubtitle
+                        room.ghostAudioPlayed -> "«...Он запер двери изнутри... ключ и платок спрятаны в сундуке... набираю код на диске... слышишь бой часов?..»"
+                        else -> ""
+                    }
+                    if (quote.isNotEmpty()) {
+                        Text(
+                            text = quote,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (echoPlaying) EchoCyan else EchoTextPrimary
+                        )
+                    }
                 }
             }
         }
@@ -942,21 +1250,99 @@ private fun TrunkPopup(
     onPickupHandkerchief: () -> Unit,
     onClose: () -> Unit
 ) {
+    val context = LocalContext.current
     var latchPullPx by remember { mutableFloatStateOf(0f) }
     val animatedLatchPx by animateFloatAsState(
         targetValue = latchPullPx,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 320f),
         label = "trunk_latch_pull"
     )
+    val trunkShake = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
 
     ComicPopupFrame(
         title = "Дорожный сундук",
         isEcho = false,
         onClose = onClose
     ) {
-        if (!room.trunkUnlocked) {
+        if (!room.trunkUnlocked && !room.phoneSolved) {
+            // Locked brass security shutter tied to the rotary phone chime relay
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(176.dp)
+                    .offset { IntOffset(trunkShake.value.roundToInt(), 0) }
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color(0xFF423220), Color(0xFF281D12))
+                        )
+                    )
+                    .border(2.5.dp, RealAmber.copy(alpha = 0.72f), RoundedCornerShape(10.dp))
+                    .clickable {
+                        TactileHaptics.errorBuzz(context)
+                        onAttemptUnlock(reels)
+                        scope.launch {
+                            trunkShake.snapTo(12f)
+                            trunkShake.animateTo(0f, spring(dampingRatio = 0.25f, stiffness = 900f))
+                        }
+                    }
+                    .semantics { contentDescription = "Запертый сундук: ожидает звонка" }
+                    .testTag("trunk_phone_locked_shutter"),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    // Brass shutter horizontal slats + corner rivets
+                    for (i in 1..3) {
+                        val y = h * (i / 4f)
+                        drawLine(
+                            color = ComicInk.copy(alpha = 0.6f),
+                            start = Offset(12f, y),
+                            end = Offset(w - 12f, y),
+                            strokeWidth = 3f
+                        )
+                    }
+                    listOf(
+                        Offset(20f, 20f), Offset(w - 20f, 20f),
+                        Offset(20f, h - 20f), Offset(w - 20f, h - 20f)
+                    ).forEach { rivet ->
+                        drawCircle(RealAmber.copy(alpha = 0.65f), radius = 4.5f, center = rivet)
+                        drawCircle(ComicInk, radius = 4.5f, center = rivet, style = Stroke(1.5f))
+                    }
+                    // Center rotary-bell & keyhole seal indicating electrical relay link to telephone
+                    val cx = w * 0.5f
+                    val cy = h * 0.5f
+                    val r = h * 0.27f
+                    drawCircle(Color(0xFF1D150D), radius = r, center = Offset(cx, cy))
+                    drawCircle(RealAmber, radius = r, center = Offset(cx, cy), style = Stroke(3.2f))
+                    // Mini rotary dial holes around perimeter
+                    for (a in 0 until 8) {
+                        val rad = (a * 36.0 - 150.0) * PI / 180.0
+                        drawCircle(
+                            color = RealAmber.copy(alpha = 0.78f),
+                            radius = 4f,
+                            center = Offset(cx + (cos(rad) * r * 0.65f).toFloat(), cy + (sin(rad) * r * 0.65f).toFloat())
+                        )
+                    }
+                    // Bell dome silhouette inside dial center
+                    drawArc(
+                        color = RealAmber,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
+                        useCenter = true,
+                        topLeft = Offset(cx - r * 0.28f, cy - r * 0.24f),
+                        size = Size(r * 0.56f, r * 0.48f),
+                        style = Stroke(2.4f)
+                    )
+                }
+            }
+        } else if (!room.trunkUnlocked) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .offset { IntOffset(trunkShake.value.roundToInt(), 0) },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -983,9 +1369,11 @@ private fun TrunkPopup(
                                             change.consume()
                                             dragAccum += dragAmount
                                             if (dragAccum > 28f) {
+                                                TactileHaptics.mechanicalClick(context)
                                                 onStepReel(idx, 1)
                                                 dragAccum = 0f
                                             } else if (dragAccum < -28f) {
+                                                TactileHaptics.mechanicalClick(context)
                                                 onStepReel(idx, -1)
                                                 dragAccum = 0f
                                             }
@@ -1028,7 +1416,19 @@ private fun TrunkPopup(
                                 },
                                 onDragEnd = {
                                     if (latchPullPx >= 16f) {
-                                        onAttemptUnlock(reels)
+                                        val ok = onAttemptUnlock(reels)
+                                        if (ok) {
+                                            TactileHaptics.heavyUnlock(context)
+                                        } else {
+                                            TactileHaptics.errorBuzz(context)
+                                            scope.launch {
+                                                trunkShake.snapTo(14f)
+                                                trunkShake.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.24f, stiffness = 950f)
+                                                )
+                                            }
+                                        }
                                     }
                                     latchPullPx = 0f
                                 },

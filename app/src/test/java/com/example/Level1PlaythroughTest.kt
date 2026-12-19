@@ -10,6 +10,7 @@ import com.example.data.JoinedRoomInfo
 import com.example.data.LanDirectGameSessionRepository
 import com.example.data.Level1Constants
 import com.example.data.Level1HintEngine
+import com.example.data.Level1SeedConfig
 import com.example.data.PlayerRole
 import com.example.data.RoomCodeCodec
 import com.example.data.SoloLocalGameSessionRepository
@@ -19,6 +20,7 @@ import com.example.data.WhisperSymbol
 import com.example.data.applyPatchToRoom
 import com.example.viewmodel.AppScreen
 import com.example.viewmodel.GameViewModel
+import org.junit.Assert.assertNotEquals
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -187,25 +189,23 @@ class Level1PlaythroughTest {
         assertEquals(AppScreen.FOYER_GAME, inspectorVm.uiState.value.screen)
         assertEquals(AppScreen.FOYER_GAME, mediumVm.uiState.value.screen)
 
-        // 2. Anti-bypass check: Deduction Board blocked before Study Key
-        inspectorVm.openDeductionBoard()
+        // 2. Anti-bypass check: Study Door cannot be unlocked before Study Key is picked up
+        inspectorVm.unlockStudyDoorWithKey()
         advanceUntilIdle()
-        inspectorVm.pickDeductionSuspect(Level1Constants.CORRECT_SUSPECT_ID)
-        inspectorVm.pickDeductionItem(Level1Constants.CORRECT_ITEM_ID)
-        advanceUntilIdle()
-        inspectorVm.confirmDeduction()
-        advanceUntilIdle()
-        assertFalse(inspectorVm.uiState.value.room!!.deductionSolved)
-        inspectorVm.closeDeductionBoard()
-        advanceUntilIdle()
+        assertFalse(inspectorVm.uiState.value.room!!.studyDoorOpened)
+        assertNotEquals("COMPLETED", inspectorVm.uiState.value.room!!.status)
 
-        // 3. PUZZLE 1
+        // 3. PUZZLE 1 (Inspector + Medium Tuning Fork + Desk Ghost)
         inspectorVm.openHotspot(HotspotId.PENCIL)
         inspectorVm.openHotspot(HotspotId.GUESTBOOK)
         inspectorVm.completeGuestbookRubbing()
-        mediumVm.openHotspot(HotspotId.DESK_GHOST)
-        mediumVm.triggerDeskGhostEcho()
+        mediumVm.openHotspot(HotspotId.TUNING_FORK)
         advanceUntilIdle()
+        assertTrue(InventoryItem.TUNING_FORK in mediumVm.uiState.value.room!!.mediumInventory())
+        mediumVm.openHotspot(HotspotId.DESK_GHOST)
+        mediumVm.completeDeskGhostTuning()
+        advanceUntilIdle()
+        assertTrue(mediumVm.uiState.value.room!!.deskGhostTuned)
 
         inspectorVm.openHotspot(HotspotId.ROTARY_PHONE)
         assertFalse(inspectorVm.submitPhoneDial(listOf(1, 2, 3, 4)))
@@ -214,10 +214,14 @@ class Level1PlaythroughTest {
         assertTrue(mediumVm.uiState.value.room!!.phoneSolved)
         inspectorVm.closePopup()
 
-        // 4. PUZZLE 2
+        // 4. PUZZLE 2 (Newspaper + Memory Candle Frost Wipe + Mirror Shard + Travel Trunk)
         inspectorVm.openHotspot(HotspotId.NEWSPAPER)
         inspectorVm.pickupNewspaper()
+        mediumVm.openHotspot(HotspotId.MEMORY_CANDLE)
         advanceUntilIdle()
+        assertTrue(InventoryItem.MEMORY_CANDLE in mediumVm.uiState.value.room!!.mediumInventory())
+        // Medium sees Inspector's paper clue in shared read-only clues!
+        assertTrue(InventoryItem.NEWSPAPER in mediumVm.uiState.value.room!!.sharedReadOnlyCluesForMedium())
         inspectorVm.closePopup()
 
         inspectorVm.inspectInventoryItem(InventoryItem.NEWSPAPER)
@@ -235,9 +239,13 @@ class Level1PlaythroughTest {
         advanceUntilIdle()
         assertTrue(mediumVm.uiState.value.room!!.newspaperHeldToMirror)
 
-        mediumVm.sendWhisper("Ворон, Луна, Часы, Ключ", WhisperSymbol.RAVEN.code)
+        mediumVm.clearMirrorFrost()
         advanceUntilIdle()
-        assertEquals(1, inspectorVm.uiState.value.unreadWhisperCount)
+        assertTrue(mediumVm.uiState.value.room!!.mirrorFrostCleared)
+        mediumVm.requestItemPickup(InventoryItem.MIRROR_SHARD)
+        mediumVm.confirmPendingPickup()
+        advanceUntilIdle()
+        assertTrue(InventoryItem.MIRROR_SHARD in mediumVm.uiState.value.room!!.mediumInventory())
 
         inspectorVm.openHotspot(HotspotId.TRUNK)
         cycleReelTo(inspectorVm, 0, TrunkSymbol.RAVEN)
@@ -250,13 +258,23 @@ class Level1PlaythroughTest {
         advanceUntilIdle()
         inspectorVm.closePopup()
 
-        // 5. PUZZLE 3
+        // 5. PUZZLE 3 (Clock Brass Key + Echo Clock Gears with Mirror Shard + Door Ghost + Fireplace + Weights)
         inspectorVm.openHotspot(HotspotId.GRANDFATHER_CLOCK)
         inspectorVm.unlockClockWithBrassKey()
         advanceUntilIdle()
+        // Anti-bypass: Door Ghost blocked until Medium aligns Echo Clock Gears with Mirror Shard
+        mediumVm.interactWithDoorGhost()
+        advanceUntilIdle()
+        assertFalse(mediumVm.uiState.value.room!!.fireplaceGlyphsRevealed)
+
+        mediumVm.completeClockGearsAlignment()
+        advanceUntilIdle()
+        assertTrue(mediumVm.uiState.value.room!!.clockGearsAligned)
         mediumVm.openHotspot(HotspotId.DOOR_GHOST)
         mediumVm.interactWithDoorGhost()
         advanceUntilIdle()
+        assertTrue(mediumVm.uiState.value.room!!.fireplaceGlyphsRevealed)
+
         inspectorVm.adjustClockWeights(2, 4, 1)
         advanceUntilIdle()
         assertTrue(mediumVm.uiState.value.room!!.paintingShifted)
@@ -265,23 +283,19 @@ class Level1PlaythroughTest {
         inspectorVm.pickupStudyKey()
         advanceUntilIdle()
 
-        // 6. Joint Deduction Board Agreement
-        inspectorVm.openDeductionBoard()
-        advanceUntilIdle()
-        inspectorVm.pickDeductionSuspect(Level1Constants.CORRECT_SUSPECT_ID)
-        inspectorVm.pickDeductionItem(Level1Constants.CORRECT_ITEM_ID)
-        mediumVm.pickDeductionSuspect(Level1Constants.CORRECT_SUSPECT_ID)
-        mediumVm.pickDeductionItem(Level1Constants.CORRECT_ITEM_ID)
-        advanceUntilIdle()
+        // Final hint stages before unlocking Study Door
+        assertEquals("INSP_STUDY_DOOR", Level1HintEngine.resolveStage(inspectorVm.uiState.value.room!!, PlayerRole.INSPECTOR).id)
+        assertEquals("MED_STUDY_WAIT", Level1HintEngine.resolveStage(mediumVm.uiState.value.room!!, PlayerRole.MEDIUM).id)
 
-        inspectorVm.confirmDeduction()
-        advanceUntilIdle()
-        mediumVm.confirmDeduction()
+        // 6. Direct Study Door Finale with Study Key
+        inspectorVm.openHotspot(HotspotId.STUDY_DOOR)
+        inspectorVm.unlockStudyDoorWithKey()
         advanceUntilIdle()
 
         assertEquals("COMPLETED", inspectorVm.uiState.value.room?.status)
         assertEquals("COMPLETED", mediumVm.uiState.value.room?.status)
         assertTrue(inspectorVm.uiState.value.room?.studyDoorOpened == true)
+        assertTrue(mediumVm.uiState.value.room?.studyDoorOpened == true)
 
         inspectorVm.returnToTitle()
         mediumVm.returnToTitle()
@@ -302,21 +316,31 @@ class Level1PlaythroughTest {
         vm.openHotspot(HotspotId.PENCIL)
         vm.completeGuestbookRubbing()
         vm.switchSoloRole()
-        vm.triggerDeskGhostEcho()
+        vm.openHotspot(HotspotId.TUNING_FORK)
+        vm.completeDeskGhostTuning()
         advanceUntilIdle()
         vm.switchSoloRole()
         assertTrue(vm.submitPhoneDial(Level1Constants.PHONE_SOLUTION))
         vm.pickupNewspaper()
+        vm.switchSoloRole()
+        vm.openHotspot(HotspotId.MEMORY_CANDLE)
+        vm.switchSoloRole()
         vm.triggerSoloMirrorSync()
         advanceUntilIdle()
         vm.holdNewspaperToMirror()
         advanceUntilIdle()
+        vm.switchSoloRole()
+        vm.clearMirrorFrost()
+        vm.pickupMirrorShard()
+        advanceUntilIdle()
+        vm.switchSoloRole()
         assertTrue(vm.attemptTrunkUnlock(Level1Constants.TRUNK_SOLUTION))
         vm.pickupBrassKey()
         vm.pickupHandkerchief()
         vm.unlockClockWithBrassKey()
         advanceUntilIdle()
         vm.switchSoloRole()
+        vm.completeClockGearsAlignment()
         vm.interactWithDoorGhost()
         advanceUntilIdle()
         vm.switchSoloRole()
@@ -324,14 +348,12 @@ class Level1PlaythroughTest {
         vm.pickupStudyKey()
         advanceUntilIdle()
 
-        vm.openDeductionBoard()
-        vm.pickDeductionSuspect(Level1Constants.CORRECT_SUSPECT_ID)
-        vm.pickDeductionItem(Level1Constants.CORRECT_ITEM_ID)
-        advanceUntilIdle()
-        vm.confirmDeduction()
+        vm.openHotspot(HotspotId.STUDY_DOOR)
+        vm.unlockStudyDoorWithKey()
         advanceUntilIdle()
 
         assertEquals("COMPLETED", vm.uiState.value.room?.status)
+        assertTrue(vm.uiState.value.room?.studyDoorOpened == true)
         vm.returnToTitle()
     }
 
@@ -372,7 +394,12 @@ class Level1PlaythroughTest {
         val stage2 = Level1HintEngine.resolveStage(vm.uiState.value.room!!, PlayerRole.INSPECTOR)
         assertEquals("INSP_GUESTBOOK", stage2.id)
         val medStage = Level1HintEngine.resolveStage(vm.uiState.value.room!!, PlayerRole.MEDIUM)
-        assertEquals("MED_DESK_GHOST", medStage.id)
+        assertEquals("MED_TUNING_FORK", medStage.id)
+
+        vm.switchSoloRole()
+        vm.openHotspot(HotspotId.TUNING_FORK)
+        advanceUntilIdle()
+        assertEquals("MED_DESK_GHOST", Level1HintEngine.resolveStage(vm.uiState.value.room!!, PlayerRole.MEDIUM).id)
 
         vm.returnToTitle()
     }
@@ -387,6 +414,9 @@ class Level1PlaythroughTest {
 
         vm.startSoloTestSession(startWithPrologue = false)
         advanceUntilIdle()
+
+        // Anti-bypass check: Travel Trunk stays locked even with correct symbols until Rotary Phone is solved
+        assertFalse(vm.attemptTrunkUnlock(Level1Constants.TRUNK_SOLUTION))
 
         // Request pickup opens close-up preview without picking up yet
         vm.requestItemPickup(InventoryItem.PENCIL)
@@ -418,43 +448,60 @@ class Level1PlaythroughTest {
     }
 
     @Test
-    fun `pickup preview requires confirmation before adding item to pocket`() = runTest(testDispatcher) {
+    fun `custom Seed deterministically derives identical puzzles across devices`() = runTest(testDispatcher) {
+        val cfgA1 = Level1SeedConfig.forRoomCode("ECHO99")
+        val cfgA2 = Level1SeedConfig.forRoomCode("echo99")
+        val cfgB = Level1SeedConfig.forRoomCode("DARK42")
+
+        assertEquals(cfgA1, cfgA2)
+        assertNotEquals(cfgA1, cfgB)
+        assertEquals(4, cfgA1.phoneDigits.distinct().size)
+        assertEquals(cfgA1.phoneDigits.toSet(), cfgA1.guestbookDigits.toSet())
+        assertEquals(4, cfgA1.trunkSymbols.distinct().size)
+        assertTrue(cfgA1.weightLeft in 1..5 && cfgA1.weightCenter in 1..5 && cfgA1.weightRight in 1..5)
+        assertEquals(3, cfgA1.clockGearOffsets.size)
+        assertTrue(cfgA1.clockGearOffsets.all { it in 1..11 })
+
+        // Verify custom Seed works end-to-end inside a shared co-op room
+        val sharedBackend = InMemoryCoopBackend()
+        val inspVm = GameViewModel(FakePeerCoopRepository("u1", sharedBackend), SoloLocalGameSessionRepository())
+        val medVm = GameViewModel(FakePeerCoopRepository("u2", sharedBackend), SoloLocalGameSessionRepository())
+        inspVm.createOnlineRoom(PlayerRole.INSPECTOR, preferredSeed = "ECHO99")
+        advanceUntilIdle()
+        assertEquals("ECHO99", inspVm.uiState.value.roomCode)
+        medVm.joinOnlineRoom("ECHO99")
+        advanceUntilIdle()
+
+        assertFalse(inspVm.submitPhoneDial(Level1Constants.PHONE_SOLUTION))
+        assertTrue(inspVm.submitPhoneDial(cfgA1.phoneDigits))
+        advanceUntilIdle()
+        assertTrue(inspVm.attemptTrunkUnlock(cfgA1.trunkSymbols))
+        advanceUntilIdle()
+        inspVm.adjustClockWeights(cfgA1.weightLeft, cfgA1.weightCenter, cfgA1.weightRight)
+        advanceUntilIdle()
+        assertTrue(medVm.uiState.value.room!!.paintingShifted)
+    }
+
+    @Test
+    fun `anti-bypass gates block untuned ghost audio and unmelted frost`() = runTest(testDispatcher) {
         val soloRepo = SoloLocalGameSessionRepository()
         val vm = GameViewModel(
             coopRepository = FakePeerCoopRepository("unused", InMemoryCoopBackend()),
             soloRepository = soloRepo
         )
-
         vm.startSoloTestSession(startWithPrologue = false)
         advanceUntilIdle()
+        vm.switchSoloRole()
 
-        // Request pickup opens close-up preview without picking up yet
-        vm.requestItemPickup(InventoryItem.PENCIL)
-        assertEquals(InventoryItem.PENCIL, vm.uiState.value.pendingPickupItem)
-        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
-
-        // Dismiss leaves item in scene
-        vm.dismissPendingPickup()
-        assertNull(vm.uiState.value.pendingPickupItem)
-        assertFalse(vm.uiState.value.room!!.pencilPickedUp)
-
-        // Confirm adds item into the pocket
-        vm.requestItemPickup(InventoryItem.PENCIL)
-        vm.confirmPendingPickup()
+        // Cannot play Desk Ghost audio before Tuning Fork tunes frequency
+        vm.triggerDeskGhostEcho()
         advanceUntilIdle()
-        assertNull(vm.uiState.value.pendingPickupItem)
-        assertTrue(vm.uiState.value.room!!.pencilPickedUp)
-        assertTrue(InventoryItem.PENCIL in vm.uiState.value.room!!.inspectorInventory())
+        assertFalse(vm.uiState.value.room!!.ghostAudioPlayed)
 
-        // Pocket toggle & item equipping
-        vm.togglePocket()
-        assertTrue(vm.uiState.value.pocketOpen)
-        vm.selectInventoryItem(InventoryItem.PENCIL)
-        assertEquals(InventoryItem.PENCIL, vm.uiState.value.selectedItem)
-        vm.closePocket()
-        assertFalse(vm.uiState.value.pocketOpen)
-
-        vm.returnToTitle()
+        // Cannot melt frost before Memory Candle & Newspaper are both ready
+        vm.clearMirrorFrost()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.room!!.mirrorFrostCleared)
     }
 
     private fun TestScope.cycleReelTo(vm: GameViewModel, index: Int, target: TrunkSymbol) {
@@ -480,8 +527,8 @@ private class InMemoryCoopBackend {
     val rooms = mutableMapOf<String, MutableStateFlow<GameRoom?>>()
     val whispers = mutableMapOf<String, MutableStateFlow<List<WhisperMessage>>>()
 
-    fun createRoom(uid: String, role: PlayerRole): JoinedRoomInfo {
-        val code = "BW1924"
+    fun createRoom(uid: String, role: PlayerRole, preferredSeed: String? = null): JoinedRoomInfo {
+        val code = preferredSeed?.trim()?.uppercase()?.takeIf { it.length == 6 } ?: "BW1924"
         val room = GameRoom(
             id = code,
             roomCode = code,
@@ -563,8 +610,8 @@ private class FakePeerCoopRepository(
     override fun observeWhispers(roomCode: String, currentUserId: String): Flow<List<WhisperMessage>> =
         backend.whispers.getOrPut(roomCode) { MutableStateFlow(emptyList()) }.asStateFlow()
 
-    override suspend fun createRoom(role: PlayerRole): Result<JoinedRoomInfo> =
-        Result.success(backend.createRoom(uid, role))
+    override suspend fun createRoom(role: PlayerRole, preferredSeed: String?): Result<JoinedRoomInfo> =
+        Result.success(backend.createRoom(uid, role, preferredSeed))
 
     override suspend fun joinRoom(roomCode: String): Result<JoinedRoomInfo> =
         Result.success(backend.joinRoom(uid, roomCode))

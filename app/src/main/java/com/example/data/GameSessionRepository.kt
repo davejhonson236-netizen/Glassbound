@@ -33,7 +33,7 @@ data class JoinedRoomInfo(
 interface GameSessionRepository {
     fun observeRoom(roomCode: String): Flow<GameRoom?>
     fun observeWhispers(roomCode: String, currentUserId: String): Flow<List<WhisperMessage>>
-    suspend fun createRoom(role: PlayerRole): Result<JoinedRoomInfo>
+    suspend fun createRoom(role: PlayerRole, preferredSeed: String? = null): Result<JoinedRoomInfo>
     suspend fun joinRoom(roomCode: String): Result<JoinedRoomInfo>
     suspend fun updateRoomFields(roomCode: String, fields: Map<String, Any>): Result<Unit>
     suspend fun sendWhisper(
@@ -207,7 +207,7 @@ class LanDirectGameSessionRepository(
     override fun observeWhispers(roomCode: String, currentUserId: String): Flow<List<WhisperMessage>> =
         _whispers.asStateFlow()
 
-    override suspend fun createRoom(role: PlayerRole): Result<JoinedRoomInfo> = withContext(Dispatchers.IO) {
+    override suspend fun createRoom(role: PlayerRole, preferredSeed: String?): Result<JoinedRoomInfo> = withContext(Dispatchers.IO) {
         try {
             disconnect()
             isHost = true
@@ -544,18 +544,24 @@ internal fun applyPatchToRoom(current: GameRoom, fields: Map<String, Any>): Game
             "status" -> next.copy(status = value as? String ?: next.status)
             "pencilPickedUp" -> next.copy(pencilPickedUp = value as? Boolean ?: next.pencilPickedUp)
             "guestbookRubbed" -> next.copy(guestbookRubbed = value as? Boolean ?: next.guestbookRubbed)
+            "tuningForkPickedUp" -> next.copy(tuningForkPickedUp = value as? Boolean ?: next.tuningForkPickedUp)
+            "deskGhostTuned" -> next.copy(deskGhostTuned = value as? Boolean ?: next.deskGhostTuned)
             "ghostAudioPlayed" -> next.copy(ghostAudioPlayed = value as? Boolean ?: next.ghostAudioPlayed)
             "phoneSolved" -> next.copy(phoneSolved = value as? Boolean ?: next.phoneSolved)
             "newspaperPickedUp" -> next.copy(newspaperPickedUp = value as? Boolean ?: next.newspaperPickedUp)
+            "memoryCandlePickedUp" -> next.copy(memoryCandlePickedUp = value as? Boolean ?: next.memoryCandlePickedUp)
             "inspectorAtMirror" -> next.copy(inspectorAtMirror = value as? Boolean ?: next.inspectorAtMirror)
             "mediumAtMirror" -> next.copy(mediumAtMirror = value as? Boolean ?: next.mediumAtMirror)
             "newspaperHeldToMirror" -> next.copy(newspaperHeldToMirror = value as? Boolean ?: next.newspaperHeldToMirror)
+            "mirrorFrostCleared" -> next.copy(mirrorFrostCleared = value as? Boolean ?: next.mirrorFrostCleared)
+            "mirrorShardPickedUp" -> next.copy(mirrorShardPickedUp = value as? Boolean ?: next.mirrorShardPickedUp)
             "mirrorSynced" -> next.copy(mirrorSynced = value as? Boolean ?: next.mirrorSynced)
             "trunkUnlocked" -> next.copy(trunkUnlocked = value as? Boolean ?: next.trunkUnlocked)
             "brassKeyPickedUp" -> next.copy(brassKeyPickedUp = value as? Boolean ?: next.brassKeyPickedUp)
             "handkerchiefPickedUp" -> next.copy(handkerchiefPickedUp = value as? Boolean ?: next.handkerchiefPickedUp)
             "frontDoorInspected" -> next.copy(frontDoorInspected = value as? Boolean ?: next.frontDoorInspected)
             "clockUnlocked" -> next.copy(clockUnlocked = value as? Boolean ?: next.clockUnlocked)
+            "clockGearsAligned" -> next.copy(clockGearsAligned = value as? Boolean ?: next.clockGearsAligned)
             "doorGhostTriggered" -> next.copy(doorGhostTriggered = value as? Boolean ?: next.doorGhostTriggered)
             "fireplaceGlyphsRevealed" -> next.copy(fireplaceGlyphsRevealed = value as? Boolean ?: next.fireplaceGlyphsRevealed)
             "clockWeightLeft" -> next.copy(clockWeightLeft = (value as? Number)?.toLong() ?: next.clockWeightLeft)
@@ -648,18 +654,24 @@ private object WireCodec {
             "memberUids" to r.memberUids.joinToString(";"),
             "pencilPickedUp" to r.pencilPickedUp.toString(),
             "guestbookRubbed" to r.guestbookRubbed.toString(),
+            "tuningForkPickedUp" to r.tuningForkPickedUp.toString(),
+            "deskGhostTuned" to r.deskGhostTuned.toString(),
             "ghostAudioPlayed" to r.ghostAudioPlayed.toString(),
             "phoneSolved" to r.phoneSolved.toString(),
             "newspaperPickedUp" to r.newspaperPickedUp.toString(),
+            "memoryCandlePickedUp" to r.memoryCandlePickedUp.toString(),
             "inspectorAtMirror" to r.inspectorAtMirror.toString(),
             "mediumAtMirror" to r.mediumAtMirror.toString(),
             "newspaperHeldToMirror" to r.newspaperHeldToMirror.toString(),
+            "mirrorFrostCleared" to r.mirrorFrostCleared.toString(),
+            "mirrorShardPickedUp" to r.mirrorShardPickedUp.toString(),
             "mirrorSynced" to r.mirrorSynced.toString(),
             "trunkUnlocked" to r.trunkUnlocked.toString(),
             "brassKeyPickedUp" to r.brassKeyPickedUp.toString(),
             "handkerchiefPickedUp" to r.handkerchiefPickedUp.toString(),
             "frontDoorInspected" to r.frontDoorInspected.toString(),
             "clockUnlocked" to r.clockUnlocked.toString(),
+            "clockGearsAligned" to r.clockGearsAligned.toString(),
             "doorGhostTriggered" to r.doorGhostTriggered.toString(),
             "fireplaceGlyphsRevealed" to r.fireplaceGlyphsRevealed.toString(),
             "clockWeightLeft" to r.clockWeightLeft.toString(),
@@ -699,18 +711,24 @@ private object WireCodec {
         memberUids = m["memberUids"].orEmpty().split(";").filter { it.isNotBlank() },
         pencilPickedUp = m["pencilPickedUp"]?.toBooleanStrictOrNull() ?: false,
         guestbookRubbed = m["guestbookRubbed"]?.toBooleanStrictOrNull() ?: false,
+        tuningForkPickedUp = m["tuningForkPickedUp"]?.toBooleanStrictOrNull() ?: false,
+        deskGhostTuned = m["deskGhostTuned"]?.toBooleanStrictOrNull() ?: false,
         ghostAudioPlayed = m["ghostAudioPlayed"]?.toBooleanStrictOrNull() ?: false,
         phoneSolved = m["phoneSolved"]?.toBooleanStrictOrNull() ?: false,
         newspaperPickedUp = m["newspaperPickedUp"]?.toBooleanStrictOrNull() ?: false,
+        memoryCandlePickedUp = m["memoryCandlePickedUp"]?.toBooleanStrictOrNull() ?: false,
         inspectorAtMirror = m["inspectorAtMirror"]?.toBooleanStrictOrNull() ?: false,
         mediumAtMirror = m["mediumAtMirror"]?.toBooleanStrictOrNull() ?: false,
         newspaperHeldToMirror = m["newspaperHeldToMirror"]?.toBooleanStrictOrNull() ?: false,
+        mirrorFrostCleared = m["mirrorFrostCleared"]?.toBooleanStrictOrNull() ?: false,
+        mirrorShardPickedUp = m["mirrorShardPickedUp"]?.toBooleanStrictOrNull() ?: false,
         mirrorSynced = m["mirrorSynced"]?.toBooleanStrictOrNull() ?: false,
         trunkUnlocked = m["trunkUnlocked"]?.toBooleanStrictOrNull() ?: false,
         brassKeyPickedUp = m["brassKeyPickedUp"]?.toBooleanStrictOrNull() ?: false,
         handkerchiefPickedUp = m["handkerchiefPickedUp"]?.toBooleanStrictOrNull() ?: false,
         frontDoorInspected = m["frontDoorInspected"]?.toBooleanStrictOrNull() ?: false,
         clockUnlocked = m["clockUnlocked"]?.toBooleanStrictOrNull() ?: false,
+        clockGearsAligned = m["clockGearsAligned"]?.toBooleanStrictOrNull() ?: false,
         doorGhostTriggered = m["doorGhostTriggered"]?.toBooleanStrictOrNull() ?: false,
         fireplaceGlyphsRevealed = m["fireplaceGlyphsRevealed"]?.toBooleanStrictOrNull() ?: false,
         clockWeightLeft = m["clockWeightLeft"]?.toLongOrNull() ?: 3L,
@@ -819,7 +837,7 @@ class SoloLocalGameSessionRepository : GameSessionRepository {
     override fun observeWhispers(roomCode: String, currentUserId: String): Flow<List<WhisperMessage>> =
         _whispers.asStateFlow()
 
-    override suspend fun createRoom(role: PlayerRole): Result<JoinedRoomInfo> {
+    override suspend fun createRoom(role: PlayerRole, preferredSeed: String?): Result<JoinedRoomInfo> {
         resetSoloSession()
         return Result.success(JoinedRoomInfo(SOLO_ROOM_CODE, role))
     }

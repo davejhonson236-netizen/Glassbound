@@ -21,14 +21,17 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.InventoryItem
+import com.example.data.PlayerRole
 import com.example.ui.theme.ComicInk
 import com.example.ui.theme.EchoBackground
 import com.example.ui.theme.EchoCrimson
@@ -125,14 +129,18 @@ private fun ItemSpotlightModalShell(
     onConfirmPickup: () -> Unit,
     onClose: () -> Unit
 ) {
+    val isEchoItem = item.ownerRole == PlayerRole.MEDIUM
+    val accent = if (isEchoItem) EchoCyan else RealAmber
+    val surfaceBg = if (isEchoItem) EchoSurface else RealSurface
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
                     colors = listOf(
-                        Color(0xFF140F0B).copy(alpha = 0.56f),
-                        Color(0xFF060403).copy(alpha = 0.86f)
+                        (if (isEchoItem) EchoBackground else Color(0xFF140F0B)).copy(alpha = 0.58f),
+                        Color(0xFF04070A).copy(alpha = 0.88f)
                     )
                 )
             )
@@ -153,8 +161,8 @@ private fun ItemSpotlightModalShell(
             )
         ) {
             ComicSurface(
-                backgroundColor = RealSurface.copy(alpha = 0.96f),
-                borderColor = RealAmber.copy(alpha = 0.7f),
+                backgroundColor = surfaceBg.copy(alpha = 0.96f),
+                borderColor = accent.copy(alpha = 0.78f),
                 borderWidth = 1.8.dp,
                 cornerRadius = 16.dp,
                 modifier = Modifier
@@ -191,14 +199,22 @@ private fun ItemSpotlightModalShell(
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
                                     Brush.radialGradient(
-                                        colors = listOf(
-                                            Color(0xFF3E2D1E),
-                                            Color(0xFF1F160F),
-                                            Color(0xFF120C08)
-                                        )
+                                        colors = if (isEchoItem) {
+                                            listOf(
+                                                Color(0xFF173A4A),
+                                                Color(0xFF0C1F29),
+                                                Color(0xFF071117)
+                                            )
+                                        } else {
+                                            listOf(
+                                                Color(0xFF3E2D1E),
+                                                Color(0xFF1F160F),
+                                                Color(0xFF120C08)
+                                            )
+                                        }
                                     )
                                 )
-                                .border(1.5.dp, RealAmber.copy(alpha = 0.42f), RoundedCornerShape(12.dp)),
+                                .border(1.5.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             DetailedInventoryItemArtwork(
@@ -209,25 +225,51 @@ private fun ItemSpotlightModalShell(
                             )
                         }
 
-                        // Right: Item Title + Mysterious Question Caption + Action
+                        // Right: Item Title + Newspaper Clues / Mysterious Question Caption + Action
                         Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(max = 264.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
                                 text = item.title,
                                 style = MaterialTheme.typography.titleLarge,
-                                color = RealAmber,
+                                color = accent,
                                 fontWeight = FontWeight.Bold
                             )
 
                             if (item == InventoryItem.NEWSPAPER) {
-                                Text(
-                                    text = "«...Лунное затмение накроет долину в полночь. Гости: В. Вейн, Е. Кроу, М. Штерн, дворецкий Г. Вуд...»",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = RealParchment.copy(alpha = 0.85f),
-                                    lineHeight = 16.sp
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(RealParchment.copy(alpha = 0.14f))
+                                        .border(1.dp, RealAmber.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "14 НОЯБРЯ 1924 • НОЧЬ ЗАТМЕНИЯ",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = RealAmber,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "«Лунное затмение накроет долину в полночь. На закрытом ужине присутствуют: Виктор Вейн, Елена Кроу, доктор Маркус Штерн и старший дворецкий Генрих Вуд.»",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = RealParchment.copy(alpha = 0.92f),
+                                            lineHeight = 15.sp
+                                        )
+                                        Text(
+                                            text = "«По преданию антикваров, Зеркало Мнемозины в ночь затмения отражает лишь печатный лист с датой этой ночи.»",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                                            color = RealAmber.copy(alpha = 0.95f),
+                                            lineHeight = 15.sp
+                                        )
+                                    }
+                                }
                             }
 
                             Text(
@@ -236,7 +278,7 @@ private fun ItemSpotlightModalShell(
                                     fontStyle = FontStyle.Italic
                                 ),
                                 color = RealTextPrimary.copy(alpha = 0.92f),
-                                lineHeight = 19.sp
+                                lineHeight = 18.sp
                             )
 
                             if (isPickupMode) {
@@ -247,7 +289,7 @@ private fun ItemSpotlightModalShell(
                                     Button(
                                         onClick = onConfirmPickup,
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = RealAmber,
+                                            containerColor = accent,
                                             contentColor = ComicInk
                                         ),
                                         shape = RoundedCornerShape(8.dp),
@@ -364,13 +406,13 @@ fun MinimalPocketCornerButton(
             color = RealTextPrimary
         )
 
-        if (!isEcho && selectedItem != null) {
+        if (selectedItem != null) {
             Box(
                 modifier = Modifier
                     .size(26.dp)
                     .clip(CircleShape)
-                    .background(RealAmber.copy(alpha = 0.24f))
-                    .border(1.2.dp, RealAmber, CircleShape),
+                    .background(accent.copy(alpha = 0.24f))
+                    .border(1.2.dp, accent, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 InventoryItemArt(item = selectedItem, modifier = Modifier.size(18.dp))
@@ -404,6 +446,7 @@ fun MinimalPocketCornerButton(
 fun PocketDrawerOverlay(
     isEcho: Boolean,
     items: List<InventoryItem>,
+    sharedEvidence: List<InventoryItem>,
     selectedItem: InventoryItem?,
     isPuzzleOpen: Boolean,
     onEquipItem: (InventoryItem) -> Unit,
@@ -442,7 +485,10 @@ fun PocketDrawerOverlay(
                     .testTag("pocket_drawer")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
@@ -451,7 +497,7 @@ fun PocketDrawerOverlay(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isEcho) "Инвентарь (улики)" else "Инвентарь",
+                            text = if (isEcho) "Инвентарь Эха" else "Инвентарь",
                             style = MaterialTheme.typography.titleMedium,
                             color = accent
                         )
@@ -467,7 +513,7 @@ fun PocketDrawerOverlay(
                         }
                     }
 
-                    if (items.isEmpty()) {
+                    if (items.isEmpty() && sharedEvidence.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -486,7 +532,7 @@ fun PocketDrawerOverlay(
                         }
                     } else {
                         items.forEach { item ->
-                            val isSelected = !isEcho && selectedItem == item
+                            val isSelected = selectedItem == item
                             val slotShape = RoundedCornerShape(9.dp)
                             Row(
                                 modifier = Modifier
@@ -494,22 +540,18 @@ fun PocketDrawerOverlay(
                                     .defaultMinSize(minHeight = 52.dp)
                                     .clip(slotShape)
                                     .background(
-                                        if (isSelected) RealAmber.copy(alpha = 0.22f)
+                                        if (isSelected) accent.copy(alpha = 0.22f)
                                         else ComicInk.copy(alpha = 0.42f)
                                     )
                                     .border(
                                         width = if (isSelected) 1.8.dp else 1.dp,
-                                        color = if (isSelected) RealAmber else Color.White.copy(alpha = 0.16f),
+                                        color = if (isSelected) accent else Color.White.copy(alpha = 0.16f),
                                         shape = slotShape
                                     )
                                     .clickable {
-                                        if (isEcho) {
-                                            onInspectItem(item)
-                                        } else {
-                                            onEquipItem(item)
-                                            if (isPuzzleOpen) {
-                                                onClose()
-                                            }
+                                        onEquipItem(item)
+                                        if (isPuzzleOpen) {
+                                            onClose()
                                         }
                                     }
                                     .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
@@ -521,7 +563,7 @@ fun PocketDrawerOverlay(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(RoundedCornerShape(7.dp))
-                                        .background(RealBackground.copy(alpha = 0.85f))
+                                        .background((if (isEcho) EchoBackground else RealBackground).copy(alpha = 0.85f))
                                         .border(1.dp, accent.copy(alpha = 0.38f), RoundedCornerShape(7.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -532,7 +574,7 @@ fun PocketDrawerOverlay(
                                     Text(
                                         text = item.shortLabel,
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = if (isSelected) RealAmber else RealTextPrimary
+                                        color = if (isSelected) accent else RealTextPrimary
                                     )
                                     if (isSelected) {
                                         Row(
@@ -542,13 +584,13 @@ fun PocketDrawerOverlay(
                                             Icon(
                                                 imageVector = Icons.Default.Check,
                                                 contentDescription = null,
-                                                tint = RealAmber,
+                                                tint = accent,
                                                 modifier = Modifier.size(12.dp)
                                             )
                                             Text(
                                                 text = "В руках",
                                                 fontSize = 10.sp,
-                                                color = RealAmber
+                                                color = accent
                                             )
                                         }
                                     }
@@ -563,6 +605,43 @@ fun PocketDrawerOverlay(
                                         contentDescription = "Осмотреть ${item.title}",
                                         tint = RealTextSecondary,
                                         modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (sharedEvidence.isNotEmpty()) {
+                            Text(
+                                text = "Улики напарника (осмотр)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = RealTextSecondary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            sharedEvidence.forEach { evidence ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(ComicInk.copy(alpha = 0.3f))
+                                        .border(1.dp, RealAmber.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
+                                        .clickable { onInspectItem(evidence) }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    InventoryItemArt(item = evidence, modifier = Modifier.size(28.dp))
+                                    Text(
+                                        text = evidence.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = RealAmber,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ZoomIn,
+                                        contentDescription = "Осмотреть ${evidence.title}",
+                                        tint = RealTextSecondary,
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1080,6 +1159,163 @@ fun DetailedInventoryItemArtwork(
                     drawPath(bit, heavyGold)
                     drawPath(bit, ComicInk, style = Stroke(2.8f, join = StrokeJoin.Round))
                 }
+            }
+
+            InventoryItem.TUNING_FORK -> {
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.50f),
+                    topLeft = Offset(w * 0.16f, h * 0.72f),
+                    size = Size(w * 0.68f, h * 0.16f)
+                )
+                // Vibrating cyan acoustic resonance rings around tines
+                for (ring in 1..3) {
+                    drawCircle(
+                        color = EchoCyan.copy(alpha = 0.24f / ring),
+                        radius = minOf(w, h) * (0.16f + ring * 0.10f),
+                        center = Offset(cx, h * 0.34f),
+                        style = Stroke(2.2f)
+                    )
+                }
+                withTransform({ rotate(degrees = -16f, pivot = Offset(cx, cy)) }) {
+                    val forkSilver = Brush.horizontalGradient(
+                        listOf(Color(0xFF8AA8B8), Color(0xFFE7F4FB), Color(0xFF6B8A9B))
+                    )
+                    // Weighted base ball + stem
+                    drawCircle(forkSilver, radius = w * 0.068f, center = Offset(cx, h * 0.85f))
+                    drawCircle(ComicInk, radius = w * 0.068f, center = Offset(cx, h * 0.85f), style = Stroke(2.6f))
+                    drawRoundRect(
+                        brush = forkSilver,
+                        topLeft = Offset(cx - w * 0.036f, h * 0.55f),
+                        size = Size(w * 0.072f, h * 0.28f),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawRoundRect(
+                        color = ComicInk,
+                        topLeft = Offset(cx - w * 0.036f, h * 0.55f),
+                        size = Size(w * 0.072f, h * 0.28f),
+                        cornerRadius = CornerRadius(6f, 6f),
+                        style = Stroke(2.4f)
+                    )
+                    // U-shaped sculpted silver tines
+                    val tines = Path().apply {
+                        moveTo(w * 0.33f, h * 0.14f)
+                        lineTo(w * 0.33f, h * 0.44f)
+                        quadraticTo(w * 0.33f, h * 0.58f, cx, h * 0.58f)
+                        quadraticTo(w * 0.67f, h * 0.58f, w * 0.67f, h * 0.44f)
+                        lineTo(w * 0.67f, h * 0.14f)
+                    }
+                    drawPath(tines, Color(0xFF1A2B36), style = Stroke(w * 0.095f, cap = StrokeCap.Round))
+                    drawPath(tines, forkSilver, style = Stroke(w * 0.065f, cap = StrokeCap.Round))
+                    // Raven glyph inlay on stem
+                    drawCircle(EchoCyan, radius = w * 0.018f, center = Offset(cx, h * 0.68f))
+                    drawLine(EchoCyan, Offset(cx - w * 0.025f, h * 0.74f), Offset(cx + w * 0.025f, h * 0.74f), strokeWidth = 2.2f)
+                }
+            }
+
+            InventoryItem.MEMORY_CANDLE -> {
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.50f),
+                    topLeft = Offset(w * 0.22f, h * 0.78f),
+                    size = Size(w * 0.56f, h * 0.14f)
+                )
+                // Brass saucer holder
+                drawOval(
+                    brush = Brush.horizontalGradient(listOf(Color(0xFF6A4E22), Color(0xFFD9AE5F), Color(0xFF6A4E22))),
+                    topLeft = Offset(w * 0.24f, h * 0.74f),
+                    size = Size(w * 0.52f, h * 0.14f)
+                )
+                drawOval(
+                    color = ComicInk,
+                    topLeft = Offset(w * 0.24f, h * 0.74f),
+                    size = Size(w * 0.52f, h * 0.14f),
+                    style = Stroke(2.6f)
+                )
+                // Beeswax pillar with melted wax drips
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(listOf(Color(0xFFBEB299), Color(0xFFF3E6CA), Color(0xFF9C8D73))),
+                    topLeft = Offset(w * 0.36f, h * 0.36f),
+                    size = Size(w * 0.28f, h * 0.44f),
+                    cornerRadius = CornerRadius(6f, 6f)
+                )
+                drawRoundRect(
+                    color = ComicInk,
+                    topLeft = Offset(w * 0.36f, h * 0.36f),
+                    size = Size(w * 0.28f, h * 0.44f),
+                    cornerRadius = CornerRadius(6f, 6f),
+                    style = Stroke(2.8f)
+                )
+                // Coiled silver rune wire around wax
+                for (wy in listOf(0.50f, 0.60f, 0.70f)) {
+                    drawLine(
+                        color = EchoCyan.copy(alpha = 0.85f),
+                        start = Offset(w * 0.36f, h * wy),
+                        end = Offset(w * 0.64f, h * (wy + 0.04f)),
+                        strokeWidth = 3f
+                    )
+                }
+                // Wick
+                drawLine(ComicInk, Offset(cx, h * 0.36f), Offset(cx, h * 0.31f), strokeWidth = 3f)
+                // Occult cyan-white flame halo + teardrop flame
+                drawCircle(
+                    brush = Brush.radialGradient(listOf(EchoCyan.copy(alpha = 0.45f), Color.Transparent)),
+                    radius = minOf(w, h) * 0.26f,
+                    center = Offset(cx, h * 0.21f)
+                )
+                val flame = Path().apply {
+                    moveTo(cx, h * 0.08f)
+                    quadraticTo(w * 0.62f, h * 0.22f, cx, h * 0.32f)
+                    quadraticTo(w * 0.38f, h * 0.22f, cx, h * 0.08f)
+                    close()
+                }
+                drawPath(flame, Brush.verticalGradient(listOf(Color.White, EchoCyan, Color(0xFF176F82))))
+                drawPath(flame, EchoCyan, style = Stroke(2f))
+            }
+
+            InventoryItem.MIRROR_SHARD -> {
+                drawOval(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    topLeft = Offset(w * 0.16f, h * 0.74f),
+                    size = Size(w * 0.68f, h * 0.15f)
+                )
+                // Jagged bevelled glass shard outline
+                val shard = Path().apply {
+                    moveTo(w * 0.48f, h * 0.10f)
+                    lineTo(w * 0.80f, h * 0.32f)
+                    lineTo(w * 0.72f, h * 0.84f)
+                    lineTo(w * 0.28f, h * 0.80f)
+                    lineTo(w * 0.20f, h * 0.36f)
+                    close()
+                }
+                drawPath(
+                    shard,
+                    Brush.linearGradient(
+                        listOf(Color(0xFF1B3A47), Color(0xFF0E1D26), Color(0xFF285566)),
+                        start = Offset(w * 0.2f, h * 0.1f),
+                        end = Offset(w * 0.8f, h * 0.85f)
+                    )
+                )
+                // Reflection inside the glass: 00:00 clock hands + black-gloved silhouette gripping revolver
+                val clockCenter = Offset(w * 0.50f, h * 0.36f)
+                drawCircle(EchoCyan.copy(alpha = 0.32f), radius = w * 0.14f, center = clockCenter, style = Stroke(2.2f))
+                // Midnight hands pointing straight up to 12
+                drawLine(Color.White.copy(alpha = 0.85f), clockCenter, Offset(clockCenter.x, clockCenter.y - w * 0.11f), strokeWidth = 3f, cap = StrokeCap.Round)
+                drawLine(EchoCyan, clockCenter, Offset(clockCenter.x + w * 0.02f, clockCenter.y - w * 0.08f), strokeWidth = 2.4f, cap = StrokeCap.Round)
+                // Gloved hand & revolver barrel reflection
+                val glove = Path().apply {
+                    moveTo(w * 0.32f, h * 0.72f)
+                    lineTo(w * 0.46f, h * 0.58f)
+                    lineTo(w * 0.66f, h * 0.54f)
+                    lineTo(w * 0.68f, h * 0.62f)
+                    lineTo(w * 0.48f, h * 0.76f)
+                    close()
+                }
+                drawPath(glove, Color(0xFF0B0E11))
+                drawPath(glove, EchoCyan.copy(alpha = 0.55f), style = Stroke(2f))
+                // Gun muzzle glint + crimson blood speck
+                drawCircle(EchoCrimson.copy(alpha = 0.85f), radius = w * 0.045f, center = Offset(w * 0.65f, h * 0.66f))
+                // Specular glass highlight bevel & jagged silver edge
+                drawLine(Color.White.copy(alpha = 0.55f), Offset(w * 0.30f, h * 0.34f), Offset(w * 0.54f, h * 0.22f), strokeWidth = 3f)
+                drawPath(shard, EchoCyan, style = Stroke(3.2f, join = StrokeJoin.Miter))
             }
         }
     }
